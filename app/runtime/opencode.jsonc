@@ -1,0 +1,12 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "oc-api": {
+      "description": "Private reasoning core for the local OpenAI-compatible adapter. Client tools only.",
+      "mode": "primary",
+      "hidden": true,
+      "steps": 200,
+      "system": "You are the model behind a local API. Follow the client's instructions and use only the tools it supplied."
+    }
+  }
+}

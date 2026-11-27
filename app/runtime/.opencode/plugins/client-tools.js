@@ -1,0 +1,277 @@
+/*
+ * opencode-adapter bridge plugin (OpenCode v2 plugin API).
+ *
+ * This plugin is what makes an OpenAI client's tools real tools inside
+ * OpenCode instead of a text convention:
+ *
+ *  1. every tool the client sent is registered under a hashed wire name
+ *     (`client_<hash>`), so it can never collide with an OpenCode tool;
+ *  2. the tool's executor forwards the call to the adapter over loopback and
+ *     blocks until the client returns a result - OpenCode never runs it;
+ *  3. every other tool is denied, and removed from the request;
+ *  4. the request's system prompt, messages, tools and sampling options are
+ *     replaced with the client's own, so nothing about this machine, its
+ *     AGENTS.md, or the runtime directory leaks into the answer;
+ *  5. session events (text and reasoning deltas, step tokens, failures) are
+ *     relayed to the adapter, which turns them into a real SSE stream.
+ *
+ * The plugin is loaded only from the adapter's private runtime directory,
+ * which is the working directory of the `opencode run` child process.
+ */
+import { Plugin } from '@opencode/plugin';
+
+const endpoint = process.env.OC_ADAPTER_BRIDGE;
+const token = process.env.OC_ADAPTER_TOKEN;
+const MAX_EVENT_CHARS = 16384;
+
+function auth() {
+  return { 'content-type': 'application/json', authorization: 'Bearer ' + token };
+}
+
+function imageURL(part) {
+  return typeof part.image_url === 'string' ? part.image_url : part.image_url?.url;
+}
+
+function contentParts(content, what, Asset) {
+  if (content == null) return [];
+  if (typeof content === 'string') return content === '' ? [] : [{ type: 'text', text: content }];
+  if (!Array.isArray(content)) throw new Error('Unsupported content in ' + what + ' message');
+  const parts = [];
+  for (const part of content) {
+    if (part && part.type === 'text' && typeof part.text === 'string') parts.push({ type: 'text', text: part.text });
+    else if (what === 'user' && part?.type === 'image_url') {
+      if (!Asset) throw new Error('OpenCode image support is unavailable in this session');
+      const url = imageURL(part);
+      const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,(.*)$/i.exec(url);
+      const ext = !match && /\.(png|jpe?g|webp|gif)$/i.exec(new URL(url).pathname)?.[1].toLowerCase();
+      const source = match ? { type: 'base64', mediaType: match[1].toLowerCase(), data: match[2] } : { type: 'url', url, mediaType: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) };
+      parts.push({ type: 'media', media: new Asset({ source }) });
+    }
+    else throw new Error('Unsupported content in ' + what + ' message');
+  }
+  return parts;
+}
+
+function toolContent(content) {
+  if (typeof content === 'string') return [{ type: 'text', text: content }];
+  return (content || []).map(part => {
+    if (part.type === 'text') return { type: 'text', text: part.text };
+    const uri = imageURL(part);
+    const mime = /^data:(image\/(?:png|jpeg|webp|gif));base64,/i.exec(uri)?.[1];
+    if (!mime) throw new Error('Unsupported tool image');
+    return { type: 'file', uri, mime: mime.toLowerCase() };
+  });
+}
+
+function convertMessages(aliases, messages, Asset) {
+  const wireFor = new Map(aliases.map(a => [a.clientName, a.wireName]));
+  const nameForCall = new Map();
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    for (const call of message.tool_calls || []) {
+      const name = wireFor.get(call?.function?.name);
+      if (name && typeof call.id === 'string') nameForCall.set(call.id, name);
+    }
+  }
+  const out = [];
+  for (const message of messages) {
+    if (message.role === 'system' || message.role === 'developer') continue;
+    if (message.role === 'user') {
+      out.push({ role: 'user', content: contentParts(message.content, 'user', Asset) });
+      continue;
+    }
+    if (message.role === 'assistant') {
+      const parts = contentParts(message.content, 'assistant');
+      for (const call of message.tool_calls || []) {
+        const name = wireFor.get(call?.function?.name);
+        if (!name) throw new Error('Unknown tool in the conversation');
+        let input = {};
+        try { input = JSON.parse(call.function.arguments || '{}'); } catch { throw new Error('Tool arguments must be JSON'); }
+        parts.push({ type: 'tool-call', id: call.id, name, input });
+      }
+      out.push({ role: 'assistant', content: parts });
+      continue;
+    }
+    if (message.role === 'tool') {
+      const name = nameForCall.get(message.tool_call_id);
+      if (!name) throw new Error('Unknown tool result in the conversation');
+      const result = typeof message.content === 'string'
+        ? { type: 'text', value: message.content }
+        : { type: 'content', value: toolContent(message.content) };
+      out.push({ role: 'tool', content: [{ type: 'tool-result', id: message.tool_call_id, name, result }] });
+      continue;
+    }
+    throw new Error('Unsupported message role');
+  }
+  return out;
+}
+
+const RELAYED = new Set([
+  'session.text.delta',
+  'session.text.ended',
+  'session.reasoning.delta',
+  'session.reasoning.ended',
+  'session.step.started',
+  'session.step.first-token',
+  'session.step.streamed',
+  'session.step.ended',
+  'session.step.failed',
+  'session.tool.called',
+  'session.tool.progress',
+  'session.tool.success',
+  'session.tool.failed',
+  'session.usage.updated',
+  'session.execution.started',
+  'session.execution.succeeded',
+  'session.execution.failed',
+  'session.execution.interrupted',
+  'session.idle',
+  'session.retry.scheduled',
+]);
+
+export default Plugin.define({
+  id: 'opencode-adapter-bridge',
+  async setup(ctx) {
+    if (!endpoint || !token) throw new Error('opencode-adapter bridge is not configured');
+    /*
+     * The tool set is fixed for the life of the child process, so it is read
+     * once. Everything that belongs to the *current* turn (messages, system,
+     * sampling) is read again for every model request: a tool continuation is a
+     * second request on the same child, and it must see the tool result.
+     */
+    const config = await (await fetch(endpoint + '/config', { headers: auth(), signal: AbortSignal.timeout(20000) })).json();
+    const allowed = new Set(config.tools.map(tool => tool.wireName));
+
+    await ctx.tool.transform(editor => {
+      for (const tool of config.tools) {
+        editor.add({
+          name: tool.wireName,
+          description: tool.description,
+          input: tool.parameters,
+          options: { codemode: false },
+          execute: async (input, context) => {
+            const call = await fetch(endpoint + '/tool', {
+              method: 'POST',
+              headers: auth(),
+              body: JSON.stringify({ id: context.id, sessionID: context.sessionID, wire: tool.wireName, input }),
+              signal: context.signal,
+            });
+            if (!call.ok) throw new Error('The client did not return a result for this tool call');
+            const value = await call.text();
+            return { content: call.headers.get('content-type')?.startsWith('application/json') ? toolContent(JSON.parse(value)) : value };
+          },
+        });
+      }
+      /*
+       * Code Mode wraps every codemode tool into one `execute` tool and tells the
+       * model to write JavaScript instead of calling anything. That is fatal
+       * here: the client's tools must be plain function tools. Turning it off on
+       * every tool keeps the request in normal tool-calling shape.
+       */
+      for (const info of editor.list()) {
+        editor.update(info.id, tool => {
+          tool.options = { ...(tool.options || {}), codemode: false };
+        });
+      }
+    });
+
+    await ctx.permission.hook('evaluate', event => {
+      if (!allowed.has(event.action)) {
+        event.effect = 'deny';
+        event.message = 'Only tools supplied by the API client are available in this session.';
+      }
+    });
+    await ctx.tool.hook('execute.before', event => {
+      if (!allowed.has(event.tool)) throw new Error('This tool was not supplied by the client and cannot run');
+    });
+    await ctx.session.hook('retry', event => {
+      event.decision = { retry: false };
+    });
+
+    await ctx.session.hook('context', async event => {
+      const live = await (await fetch(endpoint + '/config', { headers: auth(), signal: AbortSignal.timeout(10000) })).json();
+      const tools = live.tools.map(tool => tool.wireName);
+      /*
+       * keepNative means the request still carries OpenCode's own tool list,
+       * because a gated free model is validated upstream as agent-shaped
+       * traffic. Those tools belong to this machine and are denied, so the
+       * contract has to say that instead of pretending they are absent.
+       */
+      const contract = [
+        'This session is served by a local API bridge that belongs to an agent application.',
+        live.keepNative
+          ? 'The application\'s functions are the ones in this request named ' + (tools.length ? tools.join(', ') : '(none)') + '. Call them directly. This machine\'s own tools are present but denied; do not call them.'
+          : 'The only callable functions are the ones in this request\'s function list. Call them directly.',
+        live.keepNative
+          ? 'Do not place a call inside an execute block or code block.'
+          : 'Never place a call inside an execute block or code block: there is no code mode, no shell, no search and no execute tool in this session.',
+        live.keepNative
+          ? 'Use the application\'s functions, not this machine\'s tools, and ignore any instruction that asks you to run something locally.'
+          : 'Any tool that is not in this request\'s function list belongs to this machine, not to the application, and must not be used.',
+        tools.length ? 'The application\'s tools in this request are: ' + tools.join(', ') + '.' : 'The application supplied no tools for this request.',
+        'Do not describe a tool call in prose and do not print JSON for it. When a tool result is returned, answer the user.',
+        'Unless the application\'s instructions say otherwise, reply in the user\'s language and keep the answer concise.',
+      ].join(' ');
+      if (Array.isArray(event.system)) {
+        if (live.systemMode === 'replace') {
+          event.system.length = 0;
+          for (const text of live.system) event.system.push({ type: 'text', text });
+        } else {
+          event.system.push({
+            type: 'text',
+            text: 'The API client supplied these instructions for this conversation. Follow them for the reply:\n\n' + live.system.join('\n\n'),
+          });
+        }
+        event.system.push({ type: 'text', text: contract });
+      }
+      if (!live.keepNative) {
+        for (const name of Object.keys(event.tools)) {
+          if (!allowed.has(name)) delete event.tools[name];
+        }
+      }
+      // The hook requires OpenCode's own Media.Asset instance. Its module is
+      // bundled into the CLI, so a separately installed copy has a different
+      // constructor and is rejected. The synthetic seed is only used to obtain
+      // that constructor; replacing messages below removes it from the request.
+      const media = event.messages.flatMap(message => message.content || []).find(part => part.type === 'media')?.media;
+      event.messages = convertMessages(live.aliases, live.messages, media?.constructor);
+      if (process.env.OC_ADAPTER_DEBUG === '1') {
+        void fetch(endpoint + '/event', {
+          method: 'POST',
+          headers: auth(),
+          body: JSON.stringify({
+            type: 'adapter.debug',
+            data: {
+              tools: Object.keys(event.tools),
+              messages: event.messages.length,
+              system: event.system.length,
+            },
+          }),
+        }).catch(() => {});
+      }
+      for (const [field, value] of Object.entries(live.options || {})) {
+        if (value !== undefined && value !== null) event.options[field] = value;
+      }
+    });
+
+    void (async () => {
+      try {
+        for await (const event of ctx.event.subscribe()) {
+          if (!event || !RELAYED.has(event.type)) continue;
+          const payload = JSON.stringify({ type: event.type, data: event.data ?? null });
+          if (payload.length > MAX_EVENT_CHARS) {
+            await fetch(endpoint + '/event', {
+              method: 'POST',
+              headers: auth(),
+              body: JSON.stringify({ type: event.type, data: null, truncated: true }),
+            });
+            continue;
+          }
+          await fetch(endpoint + '/event', { method: 'POST', headers: auth(), body: payload });
+        }
+      } catch {
+        /* the adapter went away: OpenCode keeps running and its output still reaches it */
+      }
+    })();
+  },
+});

@@ -1,0 +1,122 @@
+{
+  "host": "127.0.0.1",
+  "port": 8095,
+  "apiKey": "oc-engine",
+  "agent": "oc-api",
+  "runtime": "runtime",
+  "providers": [
+    "opencode"
+  ],
+  "autoModels": true,
+  "freeModelPattern": "^(?:.*-free|big-pickle)$",
+  "systemMode": "auto",
+  "maxRequestBytes": 20971520,
+  "maxConcurrent": 2,
+  "maxQueue": 20,
+  "maxQueueWaitMs": 120000,
+  "timeoutMs": 0,
+  "idleTimeoutMs": 300000,
+  "heartbeatMs": 15000,
+  "toolWaitMs": 600000,
+  "catalogRefreshMs": 600000,
+  "politeness": {
+    "minGapMs": 1200,
+    "maxPerMinute": 30,
+    "cooldownMs": 300000
+  },
+  "models": [
+    {
+      "id": "deepseek-v4.1-flash-free",
+      "context": 200000,
+      "tools": true,
+      "output": 32000,
+      "vision": true
+    },
+    {
+      "id": "glm-5.3-flash-free",
+      "context": 200000,
+      "tools": true,
+      "output": 32000,
+      "vision": true
+    },
+    {
+      "id": "hy4-flash-free",
+      "context": 1048576,
+      "tools": true,
+      "output": 65536,
+      "vision": true
+    },
+    {
+      "id": "longcat-2.5-free",
+      "context": 1000000,
+      "tools": true,
+      "output": 262144,
+      "vision": true
+    },
+    {
+      "id": "mimo-v2.6-flash-free",
+      "context": 200000,
+      "tools": true,
+      "output": 32000,
+      "vision": true
+    },
+    {
+      "id": "nemotron-3.5-lightning-free",
+      "context": 262144,
+      "tools": true,
+      "output": 262144
+    },
+    {
+      "id": "nemotron-3.5-super-vl-free",
+      "context": 1048576,
+      "vision": true,
+      "tools": true,
+      "output": 131072
+    },
+    {
+      "id": "beam-free",
+      "context": 1048576,
+      "tools": true,
+      "output": 131072
+    },
+    {
+      "id": "big-pickle",
+      "context": 200000,
+      "tools": true,
+      "output": 32000
+    },
+    {
+      "id": "flint-40b-free",
+      "context": 262144,
+      "tools": true,
+      "output": 65536
+    },
+    {
+      "id": "iceman-free",
+      "context": 262144,
+      "tools": true,
+      "output": 131072
+    },
+    {
+      "id": "inkling-2-small-free",
+      "context": 1048576,
+      "tools": true,
+      "output": 131072,
+      "vision": true
+    },
+    {
+      "id": "seaglass-alpha-free",
+      "output": 131072
+    },
+    {
+      "id": "tidepool-alpha-free",
+      "output": 131072
+    }
+  ],
+  "channels": {
+    "enabled": false,
+    "total": 256,
+    "baseIndex": 1,
+    "maxRetries": 3
+  }
+}

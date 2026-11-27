@@ -1,0 +1,39 @@
+# OpenCode Gateway
+
+A Windows local OpenAI-compatible Chat Completions gateway backed by a local OpenCode CLI, with a terminal dashboard for usage, models and Route64 channels. The program lives in `app/`; your own data lives in `app/data/` and is never committed.
+
+## Install
+
+Windows x64, Git and internet access. From the repository root:
+
+```bat
+start.cmd
+```
+
+The first run installs what is missing (Node.js, OpenCode CLI, dashboard packages, Bun) and starts the gateway. The dashboard shows the base URL `http://127.0.0.1:8095/v1` and the local API key. Point an OpenAI Chat Completions client at them and pick a model from `/v1/models`.
+
+`Q` closes the dashboard only. `stop.cmd` stops the gateway.
+
+## Route64 channels (optional)
+
+Channels give every request its own IPv6 source address inside your own Route64 `/56`, which spreads the free limit instead of burning one address. It needs your own free Route64 account and one WireGuard tunnel. Setup is one command once you have the tunnel's configuration file:
+
+```bat
+setup-route64.cmd "C:\path\to\route64.conf"
+```
+
+The tool copies the key into `app/data/route64` (git-ignored), enables channels, starts the tunnel and fetches a page through it to prove it works. `stop.cmd` stops the gateway and its tunnel. The dashboard's `C` page shows channel usage and limits. `setup-route64.cmd --check` shows what is installed and `--disable` goes back to the direct connection.
+
+The full ordered procedure, including creating the tunnel, is in [agent-setup.md](agent-setup.md) — written so a coding agent can drive it while you only sign in.
+
+## Updates
+
+Finish active work, run `stop.cmd`, then `update.cmd`. It refuses local tracked changes and does a fast-forward-only pull; `app/data/` is preserved. The next start re-checks dependencies.
+
+## Compatibility
+
+Chat Completions, native tool calls, streaming and image input on models marked as supporting it. DeepSeek V4.1 Flash was verified with image input and screenshot tool results; other vision declarations are catalogue metadata. `/v1/responses`, audio and video are not supported. Free-model limits and provider behaviour can change.
+
+## Privacy
+
+`app/data/` holds usage statistics, the channel ledger and the tunnel key. It is excluded from Git. The gateway binds `127.0.0.1` only; the key is a local convenience, not a network secret.

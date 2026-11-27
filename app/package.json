@@ -1,0 +1,22 @@
+{
+  "name": "opencode-adapter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local OpenAI-compatible Chat Completions endpoint served by this machine's OpenCode installation",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node start.js",
+    "stop": "node stop.js",
+    "test": "node --test tests/*.test.js",
+    "smoke": "node tests/smoke.js",
+    "test:ui": "bun test tests/channels-ui.test.mjs tests/output-ui.test.mjs"
+  },
+  "dependencies": {
+    "@opentui/core": "0.8.4"
+  },
+  "optionalDependencies": {
+    "@oven/bun-windows-x64": "1.4.4"
+  }
+}

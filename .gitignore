@@ -1,0 +1,9 @@
+/app/data/
+/app/node_modules/
+/app/node-runtime/
+/*.conf
+*.log
+*.pid
+*.tmp
+.env
+.env.*

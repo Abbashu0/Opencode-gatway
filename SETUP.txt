@@ -1,0 +1,21 @@
+OPENCODE GATEWAY
+================
+
+Everything runs from this folder:
+
+  start.cmd            start the gateway (first run installs dependencies)
+  stop.cmd             stop the gateway and its Route64 tunnel
+  update.cmd           pull an update from Git and re-check dependencies
+  setup-route64.cmd    connect your own Route64 tunnel (optional, recommended)
+  agent-setup.md       the same steps written for a coding agent to perform
+  app\                 the program; app\data\ is your private data
+
+Quick order:
+
+  1. start.cmd                 (installs and starts)
+  2. stop.cmd                  (before configuring the tunnel)
+  3. setup-route64.cmd "path\to\your-route64.conf"
+  4. start.cmd                 (now through your own channels)
+
+Your tunnel key and statistics stay in app\data and are not committed.
+A fresh clone works without Route64 too: channels stay off until setup runs.
