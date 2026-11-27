@@ -1,2 +1,2 @@
-@echo off
-call "%~dp0app\stop.cmd" %*
+@echo off
+call "%~dp0app\stop.cmd" %*

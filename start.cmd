@@ -1,2 +1,2 @@
-@echo off
-call "%~dp0app\start.cmd" %*
+@echo off
+call "%~dp0app\start.cmd" %*
