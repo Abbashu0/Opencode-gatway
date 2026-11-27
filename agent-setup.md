@@ -51,8 +51,7 @@ cmd /c setup-route64.cmd "%TEMP%\route64.conf"
 
 What it does and what you must see:
 
-- Copies the key and peer into `app/data/route64/template.conf` (mode 600), installs `wireproxy.exe`, enables channels in `app/data/settings.json`.
-- Starts one channel, then fetches `https://api64.ipify.org` through it.
+- Copies the key and peer into `app/data/route64/template.conf` (mode 600), installs `wireproxy.exe`, starts one channel, and fetches `https://api64.ipify.org` through it. Channels are enabled in `app/data/settings.json` only after that fetch succeeds.
 - Success ends with `Route64 is configured: 256 channels …` and `Traffic check: <address> (inside the tunnel /56).` The window then waits about five seconds and closes; no key press is needed.
 
 Error mapping:
@@ -62,7 +61,7 @@ Error mapping:
 | `the gateway is running` | `cmd /c app\stop.cmd`, then rerun |
 | `the tunnel Address is a /64` | use the routed `/56` address from the tunnel page (step 2.5) |
 | `no valid PrivateKey` / `no [Peer] section` | the wrong file was downloaded; download the WireGuard config again |
-| `no traffic came back` | tunnel not enabled, or a stale file; enable it or recreate the tunnel and rerun |
+| `no traffic came back (curl exit N)` | the tunnel handshake did not carry the test fetch. Confirm the tunnel is enabled in the Route64 manager and the file is current, then rerun. The check runs through an IPv4 loopback proxy (`curl exit 7` means it could not reach the local proxy; `28` means it timed out), so the PC does not need its own IPv6. Rerun with `set SETUP_VERBOSE=1` before the command to see channel-manager logs. |
 | `traffic left through … instead of the tunnel prefix` | the file is for a different tunnel; recreate and rerun |
 | `a different tunnel is already configured` | `--force` to replace a tunnel the owner deliberately changed |
 

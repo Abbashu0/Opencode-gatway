@@ -31,11 +31,26 @@ if not exist "%~dp0node_modules\@opentui\core\package.json" goto tui_ready
 if not exist "%~dp0node_modules\@opentui\core-win32-x64\package.json" if not exist "%~dp0node_modules\@opentui\core-win32-arm64\package.json" goto tui_ready
 set "TUI=1"
 set "BUN_BIN="
-call :try_bun "%~dp0node_modules\@oven\bun-windows-x64\bin\bun.exe"
-call :try_bun "%~dp0node_modules\@oven\bun-windows-aarch64\bin\bun.exe"
-call :try_bun "%~dp0node_modules\bun\bin\bun.exe"
-if defined BUN_BIN goto tui_ready
-for /f "delims=" %%b in ('where bun 2^>nul') do if not defined BUN_BIN call :try_bun "%%b"
+rem Inline version checks instead of `call :try_bun`: cmd.exe can miss a label
+rem below the current position in a batch file saved with LF line endings, and
+rem one failed first call was enough to fall back to the plain dashboard on a
+rem machine that has the bundled Bun but no global one.
+if not defined BUN_BIN if exist "%~dp0node_modules\@oven\bun-windows-x64\bin\bun.exe" (
+  "%~dp0node_modules\@oven\bun-windows-x64\bin\bun.exe" "%~dp0lib\bun-version.cjs" >nul 2>nul
+  if not errorlevel 1 set "BUN_BIN=%~dp0node_modules\@oven\bun-windows-x64\bin\bun.exe"
+)
+if not defined BUN_BIN if exist "%~dp0node_modules\@oven\bun-windows-aarch64\bin\bun.exe" (
+  "%~dp0node_modules\@oven\bun-windows-aarch64\bin\bun.exe" "%~dp0lib\bun-version.cjs" >nul 2>nul
+  if not errorlevel 1 set "BUN_BIN=%~dp0node_modules\@oven\bun-windows-aarch64\bin\bun.exe"
+)
+if not defined BUN_BIN if exist "%~dp0node_modules\bun\bin\bun.exe" (
+  "%~dp0node_modules\bun\bin\bun.exe" "%~dp0lib\bun-version.cjs" >nul 2>nul
+  if not errorlevel 1 set "BUN_BIN=%~dp0node_modules\bun\bin\bun.exe"
+)
+for /f "delims=" %%b in ('where bun 2^>nul') do if not defined BUN_BIN (
+  "%%b" "%~dp0lib\bun-version.cjs" >nul 2>nul
+  if not errorlevel 1 set "BUN_BIN=%%b"
+)
 if not defined BUN_BIN set "TUI=0"
 
 :tui_ready
@@ -87,11 +102,3 @@ exit /b 1
 echo Could not start the adapter. Run install.cmd once, then try again.
 pause
 exit /b 1
-
-:try_bun
-if defined BUN_BIN goto :eof
-if not exist "%~1" goto :eof
-"%~1" "%~dp0lib\bun-version.cjs" >nul 2>nul
-if errorlevel 1 goto :eof
-set "BUN_BIN=%~1"
-goto :eof

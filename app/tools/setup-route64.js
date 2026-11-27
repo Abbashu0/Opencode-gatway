@@ -84,16 +84,23 @@ function addressShape(address) {
     }
     return { error: 'the tunnel Address must be an IPv6 address with a /56 suffix, got: ' + (value || 'nothing') };
   }
-  const parts = value.split('/')[0].split(':');
-  if (parts.length < 4 || !parts.slice(0, 4).every(part => /^[a-f0-9]{1,4}$/i.test(part))) {
+  const raw = value.split('/')[0].split(':');
+  if (raw.length < 4 || !raw.slice(0, 4).every(part => /^[a-f0-9]{1,4}$/i.test(part))) {
     return { error: 'the tunnel Address is not a full IPv6 address: ' + value };
   }
+  /*
+   * Write the first four hextets the way an echo service prints them
+   * (lower-case, no leading zeros), so the traffic check below compares the
+   * same text it receives even when the owner's file used upper case or
+   * padding.
+   */
+  const parts = raw.map((part, index) => index < 4 ? parseInt(part, 16).toString(16) : part);
   /*
    * Channels replace the low byte of the fourth hextet, so only that hextet's
    * high byte identifies the /56; its low byte can be anything and channel 1
    * becomes ...XX01 inside the same prefix.
    */
-  return { address: value, parts };
+  return { address: parts.join(':') + '/56', parts };
 }
 
 const KEY = /^[A-Za-z0-9+/]{42}[A-Za-z0-9+/=]{2}$/;
@@ -183,22 +190,42 @@ async function verify(owner) {
     if (!state.online) throw new Error(state.problem || 'the tunnel did not come up');
     /*
      * A listening loopback port only proves the process runs. Fetch an echo
-     * service through the tunnel over IPv6 and require the answer to come from
-     * the tunnel's own /56, otherwise the key, peer or endpoint is wrong and
+     * service through the tunnel and require the answer to come from the
+     * tunnel's own /56, otherwise the key, peer or endpoint is wrong and
      * every model request would fail later. curl ships with Windows 10+; when
      * it is absent the check is skipped instead of failing the setup.
+     *
+     * Do not pass -6: the tunnel proxy is an IPv4 loopback address, so curl
+     * would try to reach 127.0.0.1 over an IPv6 socket and fail with exit 7
+     * before it ever sends the request. The channel bridge is what chooses
+     * IPv6 for the destination (AAAA over DoH, CONNECT by literal), so the
+     * machine itself does not need an IPv6 address for this check.
      */
     const proxy = manager.current?.proxyPort;
     if (!proxy) throw new Error('the tunnel proxy port is unavailable');
     // Compare the first three hextets: the channel address may differ in the
     // fourth hextet's low byte, but it must stay inside the owner's prefix.
     const prefix = owner.parts.slice(0, 3).join(':').toLowerCase();
-    let answer;
-    try {
-      answer = (await curl(['-6', '-s', '--max-time', '20', '-x', 'http://127.0.0.1:' + proxy, 'https://api64.ipify.org'])).trim();
-    } catch (error) {
-      if (error.code === 'ENOENT') return { state, prefix, egress: 'skipped (curl not found)' };
-      throw new Error('the tunnel started but no traffic came back; check that the Route64 tunnel is enabled and the file is current');
+    let answer = '';
+    let lastError = null;
+    /*
+     * The first request on a freshly started lane can be dropped while the
+     * WireGuard handshake settles, so give the check three attempts instead of
+     * reporting a working tunnel as broken.
+     */
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        answer = (await curl(['-s', '--max-time', '20', '-x', 'http://127.0.0.1:' + proxy, 'https://api64.ipify.org'])).trim();
+        break;
+      } catch (error) {
+        if (error.code === 'ENOENT') return { state, prefix, egress: 'skipped (curl not found)' };
+        lastError = error;
+        if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    }
+    if (!answer) {
+      const exit = lastError && lastError.code !== undefined ? ' (curl exit ' + lastError.code + ')' : '';
+      throw new Error('the tunnel started but no traffic came back' + exit + '; check that the Route64 tunnel is enabled and the file is current');
     }
     if (!/^[0-9a-f:]+$/i.test(answer)) throw new Error('the tunnel answered with an unexpected value: ' + answer.slice(0, 60));
     if (!answer.toLowerCase().startsWith(prefix + ':')) {
@@ -269,12 +296,16 @@ async function main() {
       say('wireproxy.exe was in use; the existing copy was kept.');
     }
   }
-  mergeSettings({ channelsEnabled: true });
-
   say('Template written for ' + owner.address.split('/')[0] + ' (/56).');
   say('Private key and files stay in app\\data\\route64 (git-ignored).');
   say('Checking that the tunnel starts and answers on loopback...');
   const verified = await verify(owner);
+  /*
+   * Enable channels only after the traffic check passed. A wrong tunnel file
+   * must leave the gateway on the direct connection instead of making every
+   * request fail closed behind a tunnel that never carries data.
+   */
+  mergeSettings({ channelsEnabled: true });
   say('Route64 is configured: ' + verified.state.total + ' channels, first one is CH-' + String((verified.state.current ?? 0) + 1).padStart(3, '0') + '.');
   say('Traffic check: ' + verified.egress + (verified.egress.startsWith('skipped') ? '' : ' (inside the tunnel /56).'));
   say('Start the gateway with start.cmd; stop.cmd stops the gateway and its tunnel.');
