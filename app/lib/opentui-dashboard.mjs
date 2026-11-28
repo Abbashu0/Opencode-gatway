@@ -13,8 +13,7 @@ const exact = n => Number(n || 0).toLocaleString('en-US');
 const fit = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, Math.max(0, n - 1)) + '\u2026' : s.padEnd(n, ' '); };
 const clip = (s, n) => (String(s).length > n ? String(s).slice(0, Math.max(0, n - 1)) + '\u2026' : String(s));
 const right = (s, n) => String(s ?? '').padStart(n, ' ');
-const localDate = day => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || ''); return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12) : null; };
-const dayKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const dayKey = d => d.toISOString().slice(0, 10);
 const units = ms => {
   if (!Number.isFinite(ms) || ms <= 0) return '\u2013';
   if(ms < 60000)return Math.max(1,Math.ceil(ms/1000))+'s';
@@ -308,7 +307,7 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     if (lengthOf(cacheLine) + lengthOf(reasoningChunks) <= max) cacheLine.push(...reasoningChunks);
     const estimateAll = estimateBucket(all);
     const result = [[P.muted, '  ' + (all.requests || 0) + ' requests  |  ' + (all.completed || 0) + ' ok  |  ' + (all.failed || 0) + ' errors']];
-    const tailText = 'Since ' + first + (width >= 105 ? '  /  local archive' : '');
+    const tailText = 'Since ' + first + (width >= 105 ? '  /  UTC archive' : '');
     historySummaryText.content = styled([
       ...paired([[P.muted, '  TOTAL TOKENS  '], [P.cyan, bold(all.totalReported ? exact(all.totalTokens) : '\u2013')],
         [P.muted, '   /   recorded since ' + first]],
@@ -317,10 +316,10 @@ export function createDashboard(renderer, initial = {}, options = {}) {
       ...cacheLine, [P.muted, '\n'],
       ...paired(result, [[P.muted, tailText]], max),
     ]);
-    const last = localDate(today) || new Date();
-    last.setDate(last.getDate() - last.getDay());
+    const last = new Date(today + 'T00:00:00Z');
+    last.setUTCDate(last.getUTCDate() - last.getUTCDay());
     const start = new Date(last);
-    start.setDate(start.getDate() - 77);
+    start.setUTCDate(start.getUTCDate() - 77);
     const labels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const chunks = [];
     heatCells = [];
@@ -329,7 +328,7 @@ export function createDashboard(renderer, initial = {}, options = {}) {
       chunks.push([P.muted, '  ' + labels[weekday] + '  ']);
       for (let week = 0; week < 12; week++) {
         const day = new Date(start);
-        day.setDate(start.getDate() + week * 7 + weekday);
+        day.setUTCDate(start.getUTCDate() + week * 7 + weekday);
         const key = dayKey(day);
         const inside = key >= first && key <= today;
         const count = days[key]?.requests || 0;
@@ -363,14 +362,15 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     const first='  TOTAL '+c.total+'   USED TODAY '+c.used+'   NOT TRIED TODAY '+c.untried;
     const second='  LIMITED '+c.limited+'   NOT MARKED LIMITED '+(c.total-c.limited)+'   CURRENT '+current+'   '+(c.online?'TUNNEL ON':'TUNNEL OFF');
     const third='  UTC day counts only; not tried does not mean verified available.';
-    const fourth=c.problem?'  '+c.problem:'  Limited channels are retried only after their recorded cooldown.';
+    const fourth=c.problem?'  '+c.problem:'  CALLS/TOKENS: today, saved; CALLS = model turns, STARTS = lane leases; * means missing usage.';
     channelSummaryText.content=styled([[P.cyan,clip(first,width-6)+'\n'],[c.online?P.green:P.amber,clip(second,width-6)+'\n'],[P.muted,clip(third,width-6)+'\n'],[c.problem?P.red:P.muted,clip(fourth,width-6)]]);
     const all=(c.rows||[]).filter(row=>channelsFilter==='all'||(channelsFilter==='limited'&&row.blockedUntil)||(channelsFilter==='used'&&row.attempts)||(channelsFilter==='untried'&&!row.attempts));channelsCapacity=Math.max(1,height-12);channelsOffset=Math.max(0,Math.min(channelsOffset,Math.max(0,all.length-channelsCapacity)));
     channelPanel.title='  CHANNEL STATUS / '+channelsFilter.toUpperCase()+'  '+(all.length?channelsOffset+1:0)+'-'+Math.min(all.length,channelsOffset+channelsCapacity)+' / '+all.length+'  ';
-    const out=[[P.muted,clip('  CHANNEL       STATE        STARTS        RETRY / SUBNET / LAST USE',width-6)+'\n']];
+    const out=[[P.muted,clip('  CHANNEL   STATE       STARTS  TURNS      TOKENS    RETRY / SUBNET / LAST USE',width-6)+'\n']];
     for(const row of all.slice(channelsOffset,channelsOffset+channelsCapacity)){
       const remain=row.blockedUntil?Math.max(0,row.blockedUntil-Date.now()):0;
-      const txt='  '+fit(row.label,13)+fit(row.state.toUpperCase(),13)+right(row.attempts||0,5)+'         '+(remain?(row.retryEstimated?'~':'')+units(remain)+' to retry':'—')+(width>=105&&row.subnet?'    '+row.subnet:'')+(width>=130&&row.lastUsed?'    last '+new Date(row.lastUsed).toLocaleString():'');
+      const tokens=row.usageReported ? short(row.totalTokens)+(row.usageMissing?'*':'') : (row.usageMissing?'—*':'—');
+      const txt='  '+fit(row.label,10)+fit(row.state.toUpperCase(),12)+right(row.attempts||0,5)+right(row.calls||0,7)+right(tokens,12)+'    '+(remain?(row.retryEstimated?'~':'')+units(remain)+' to retry':'—')+(width>=105&&row.subnet?'    '+row.subnet:'')+(width>=145&&row.lastUsed?'    last '+new Date(row.lastUsed).toLocaleString():'');
       out.push([row.blockedUntil?P.amber:row.state==='active'?P.green:P.text,clip(txt,width-6)+'\n']);
     }
     channelText.content=styled(out);footer.content=styled([[P.cyan,'  C'],[P.muted,' today  '],[P.cyan,'WHEEL'],[P.muted,' scroll  '],[P.cyan,'N/P'],[P.muted,' page  '],[P.cyan,'TAB'],[P.muted,' filter  '],[P.cyan,'Q'],[P.muted,' close']]);
@@ -434,7 +434,7 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     const resultLine = [[P.muted, '  ' + (state.requests || 0) + (narrow ? ' req' : ' requests') + '  |  ' + (state.completed || 0) + ' ok  |  '
       + (state.failed || 0) + (narrow ? ' err' : ' errors') + (state.unreported ? '  \u00b7  ' + state.unreported + (narrow ? ' no usage' : ' without usage') : '')]];
     summaryText.content = styled([
-      ...paired([[P.muted, '  TOTAL TOKENS TODAY   '], [P.cyan, bold(total)], [P.muted, '   /   ' + (state.day || 'local day')]],
+      ...paired([[P.muted, '  TOTAL TOKENS TODAY   '], [P.cyan, bold(total)], [P.muted, '   /   ' + (state.day || 'UTC day') + ' UTC']],
         [[P.muted, narrow ? 'EST.USD  ' : 'EST. USD  '], [empty ? P.muted : P.amber, formatCost(estimateCost)]], max), [P.muted, '\n'],
       ...tokensLine, [P.muted, '\n'],
       ...cacheLine, [P.muted, '\n'],

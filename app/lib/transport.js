@@ -289,6 +289,26 @@ function createTransport(options) {
 
   const jobs = new Map();
   const calls = new Map();
+  /*
+   * A lane switch is safe only when no model request is still streaming: jobs
+   * waiting for a tool result are idle, and a job that just released its lease
+   * (the one that discovered the limit) is already going to be respawned.
+   * The stable router then closes the old keep-alive sockets and the next
+   * request goes out on the new /64, so other conversations resume without
+   * being replayed.
+   */
+  function waitForQuiet(timeoutMs = 30000) {
+    const deadline = Date.now() + timeoutMs;
+    return new Promise(resolve => {
+      const check = () => {
+        const active = [...jobs.values()].some(job => !job.closed && job.channelLease && job.request && !job.waiting && !job.error);
+        if (!active || Date.now() >= deadline) return resolve();
+        setTimeout(check, 250).unref?.();
+      };
+      check();
+    });
+  }
+  if (channels) channels.waitForQuiet = waitForQuiet;
   let cooldowns = loadCooldowns(cooldownFile);
   let port = 0;
   let closed = false;
@@ -434,6 +454,7 @@ function createTransport(options) {
     job.idle = null;
     const res = request.res;
     if (result.error) {
+      if(job.channelId != null) channels?.recordUsage?.(job.channelId, null);
       job.request = null;
       if (job.streaming && !res.destroyed) {
         res.write('data: ' + JSON.stringify({ error: { message: result.error.message, type: result.error.type, code: result.error.type } }) + '\n\n');
@@ -445,6 +466,7 @@ function createTransport(options) {
       return;
     }
     const usage = openAiUsage(result.usage);
+    if(job.channelId != null) channels?.recordUsage?.(job.channelId, usage?.total ?? null);
     if (request.stream) {
       ensureStream(job, request);
       const text = result.text || '';
@@ -480,6 +502,7 @@ function createTransport(options) {
     const callsOut = fresh.map(call => ({ id: call.id, name: call.name, arguments: JSON.stringify(call.input ?? {}) }));
     const request = job.request;
     const usage = openAiUsage(job.tokens);
+    if(job.channelId != null) channels?.recordUsage?.(job.channelId, usage?.total ?? null);
     const text = job.text || job.parts;
 
     job.request = null;
@@ -545,6 +568,7 @@ function createTransport(options) {
     job.tokens = null;
     job.waiting = true;
     job.everPublishedTool = true;
+    job.networkRetries = 0;
     request.resolve({ status: 200, ok: true, usage, finishReason: 'tool_calls' });
     touch(job, toolWaitMs);
   }
@@ -762,9 +786,20 @@ function createTransport(options) {
     if(job.parts.length+job.partReasoning.length>4*1024*1024)failJob(job,failure(502,'stream_buffer_overflow','The model output exceeded the bounded buffer.'));
   }
 
+  /*
+   * Bind a turn to the live lane. A manager with rebind() moves a stale lease
+   * to the current lane and counts the turn there; a minimal stub without it
+   * still works through acquire().
+   */
+  async function bindChannel(job){
+    const lease = channels.rebind ? await channels.rebind(job.channelLease) : await channels.acquire();
+    if(!channels.rebind) channels.recordCall?.(lease.id);
+    return lease;
+  }
+
   async function spawnChild(job) {
     if(channels && job.providerID==='opencode'){
-      try{job.channelLease=await channels.acquire();if(job.closed){job.channelLease.release();job.channelLease=null;return;}}
+      try{job.channelLease=await bindChannel(job);job.channelId=job.channelLease.id;if(job.closed){job.channelLease.release();job.channelLease=null;return;}}
       catch(e){failJob(job,failure(e.status||503,e.type||'channel_unavailable',e.message));return;}
     }
     const modelRef = job.providerID + '/' + job.modelID + (job.variant ? '#' + job.variant : '');
@@ -832,18 +867,21 @@ function createTransport(options) {
           + (detail ? ' OpenCode said: ' + detail : '')));
         return;
       }
-      if(job.error?.type==='channel_transport_error' && job.channelLease && !job.request?.res?.headersSent && !job.pending.size && !job.deltas && !job.everPublishedTool && job.networkRetries<1){
-        job.channelLease.release();job.channelLease=null;job.networkRetries++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Retrying transient channel connection failure before response');void spawnChild(job);return;
+      if(job.error?.type==='channel_transport_error' && job.channelLease && !job.request?.res?.headersSent && !job.pending.size && !job.deltas && job.networkRetries<5){
+        channels.recordUsage?.(job.channelId,null);job.channelLease.release();job.channelLease=null;job.channelId=null;job.networkRetries++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Retrying transient channel connection failure before response');void spawnChild(job);return;
       }
-      if(job.error?.type==='quota' && job.channelLease && !job.request?.res?.headersSent && !job.pending.size && !job.deltas && !job.everPublishedTool){
+      if(job.error?.type==='quota' && job.channelLease && !job.request?.res?.headersSent && !job.pending.size && !job.deltas){
         try{
           // A free-limit response may be an eligibility/shape refusal. Confirm
           // against a fresh official CLI probe before treating a lane as spent.
-          const check=quotaProbe?await quotaProbe({job,proxy:job.channelLease.proxy}):await probeFreeLane(job,job.channelLease.proxy);
+          // When another conversation already confirmed this lane, skip the
+          // probe: it would run on a tunnel that is being rotated anyway.
+          const known=channels.isLimited?.(job.channelLease.id)===true;
+          const check=known?'quota':(quotaProbe?await quotaProbe({job,proxy:job.channelLease.proxy}):await probeFreeLane(job,job.channelLease.proxy));
           if(job.closed)return;
           if(check==='quota'){
             const previous=job.channelLease;channels.markLimited(previous.id,job.error.retryAfter,'provider_limit_confirmed_by_cli',job.error.retryAfterEstimated);
-            if(job.channelAttempts<channelRetries){previous.release();job.channelLease=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Confirmed channel limit; retrying safely before response');void spawnChild(job);return;}
+            if(job.channelAttempts<channelRetries){channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Confirmed channel limit; retrying safely before response');void spawnChild(job);return;}
             job.error=failure(429,'channels_retry_exhausted','Several channels reported limits. Retry later; the next request can use another available channel.',{retryAfter:job.error.retryAfter});
           }
           if(check==='available')job.error=failure(503,'request_shape_refused','The adapter request was refused but a normal OpenCode probe succeeded on the same channel; no channel was marked exhausted.');
@@ -916,6 +954,7 @@ function createTransport(options) {
       closed: false,
       configReady: false,
       channelLease: null,
+      channelId: null,
       channelAttempts: 0,
       networkRetries: 0,
       everPublishedTool: false,
@@ -935,6 +974,7 @@ function createTransport(options) {
       original.once('close', () => {
         if (original.writableEnded) return;
         if (job.request && job.request.res === original) {
+          if(job.channelId != null) channels?.recordUsage?.(job.channelId, null);
           job.request = null;
           clearTimeout(job.idle);
           stopHeartbeat(job);
@@ -968,8 +1008,13 @@ function createTransport(options) {
       if (!announced.length || announced.some(call => !byId.has(call.id))) {
         throw failure(400, 'missing_tool_result', 'A result is required for every tool call in the previous response.');
       }
-      job.request = { res, stream: request.stream, includeUsage: request.includeUsage, tools: request.tools, aliases: request.aliases, messages: request.messages, system: request.system, options: request.options };
-      job.lastRequest = job.request;
+      const nextRequest = { res, stream: request.stream, includeUsage: request.includeUsage, tools: request.tools, aliases: request.aliases, messages: request.messages, system: request.system, options: request.options };
+      if(channels && job.providerID==='opencode'){
+        try{job.channelLease=await bindChannel(job);job.channelId=job.channelLease.id;}
+        catch(e){throw failure(e.status||503,e.type||'channel_unavailable',e.message);}
+      }
+      job.request = nextRequest;
+      job.lastRequest = nextRequest;
       job.waiting = false;
       job.text = '';
       job.reasoning = '';

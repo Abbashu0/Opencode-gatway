@@ -366,6 +366,14 @@ const server = http.createServer(async (req, res) => {
       return reply(res, 200, { ok: true, cleared: model || 'all', cooldowns });
     }
 
+    if (req.method === 'POST' && url.pathname === '/admin/rotate') {
+      if (!channels || !channels.current) throw failure(503, 'channel_unavailable', 'No active channel to rotate.');
+      const previous = channels.current.id;
+      channels.markLimited(previous, 60, 'manual_rotation', true);
+      await channels.ensure();
+      return reply(res, 200, { ok: true, previous, current: channels.current?.id ?? null });
+    }
+
     if (req.method === 'POST' && url.pathname === '/admin/shutdown') {
       reply(res, 200, { ok: true });
       shutdown();
@@ -459,6 +467,10 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+server.on('clientError', (error, socket) => {
+  if (!socket.writable) return socket.destroy();
+  socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+});
 server.timeout = 0;
 server.requestTimeout = 0;
 server.headersTimeout = 60000;

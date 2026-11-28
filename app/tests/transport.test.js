@@ -548,3 +548,17 @@ test('a child that never loads the plugin reports a plugin failure, not an empty
     h.close();
   }
 });
+test('channel metrics count the initial request and a tool continuation separately', async () => {
+  const observed={calls:[],usage:[]};
+  const channel={async acquire(){return {id:4,proxy:'http://127.0.0.1:51004',release(){}}},recordCall(id){observed.calls.push(id)},recordUsage(id,total){observed.usage.push({id,total})}};
+  const t=createTransport({...config,channels:channel,spawnImpl:(_exe,_args,options)=>fakeChild(async child=>{
+    const headers={authorization:'Bearer '+options.env.OC_ADAPTER_TOKEN,'content-type':'application/json'};
+    const bridge=await(await fetch(options.env.OC_ADAPTER_BRIDGE+'/config',{headers})).json();
+    child.stdout.write(JSON.stringify({type:'step_finish',part:{reason:'tool_calls',tokens:{input:10,output:2}}})+'\n');
+    await fetch(options.env.OC_ADAPTER_BRIDGE+'/tool',{method:'POST',headers,body:JSON.stringify({id:'call_metrics',wire:bridge.tools[0].wireName,input:{city:'Baghdad'}})});
+    child.stdout.write(JSON.stringify({type:'step_finish',part:{reason:'stop',tokens:{input:20,output:3}}})+'\n');
+    child.stdout.write(JSON.stringify({type:'text',part:{text:'done'}})+'\n');child.stdout.end();child.emit('exit',0);
+  })});
+  const h=await harness(t);
+  try {const messages=[{role:'user',content:'Weather?'}];let response=await post(h.base,{model:'x-free',providerID:'opencode',messages,tools:[tool]});let result=await response.json();const msg=result.choices[0].message;messages.push(msg,{role:'tool',tool_call_id:msg.tool_calls[0].id,content:'sunny'});response=await post(h.base,{model:'x-free',providerID:'opencode',messages,tools:[tool]});assert.equal(response.status,200);await response.json();assert.deepEqual(observed.calls,[4,4]);assert.deepEqual(observed.usage,[{id:4,total:12},{id:4,total:23}]);}finally{h.close()}
+});

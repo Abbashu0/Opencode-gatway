@@ -66,8 +66,7 @@ test('the log keeps the newest 100 events', () => {
 
 test('a usage file written before the cache counters still loads', () => {
   const file = tempFile();
-  const day = new Date();
-  const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+  const key = new Date().toISOString().slice(0, 10);
   const old = {
     day: key,
     requests: 2, completed: 2, failed: 0, promptTokens: 300, completionTokens: 40, totalTokens: 340,

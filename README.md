@@ -36,4 +36,4 @@ Chat Completions, native tool calls, streaming and image input on models marked 
 
 ## Privacy
 
-`app/data/` holds usage statistics, the channel ledger and the tunnel key. It is excluded from Git. The gateway binds `127.0.0.1` only; the key is a local convenience, not a network secret.
+`app/data/` holds usage statistics, the channel ledger and the tunnel key. It is excluded from Git. Daily usage counters and channel starts/turns roll over at **00:00 UTC** (03:00 in Baghdad), so the dashboard, the ledger and the provider quota reset together. The gateway binds `127.0.0.1` only; the key is a local convenience, not a network secret.

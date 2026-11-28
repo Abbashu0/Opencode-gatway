@@ -11,8 +11,8 @@
   "freeModelPattern": "^(?:.*-free|big-pickle)$",
   "systemMode": "auto",
   "maxRequestBytes": 20971520,
-  "maxConcurrent": 2,
-  "maxQueue": 20,
+  "maxConcurrent": 20,
+  "maxQueue": 40,
   "maxQueueWaitMs": 120000,
   "timeoutMs": 0,
   "idleTimeoutMs": 300000,
@@ -20,8 +20,8 @@
   "toolWaitMs": 600000,
   "catalogRefreshMs": 600000,
   "politeness": {
-    "minGapMs": 1200,
-    "maxPerMinute": 30,
+    "minGapMs": 300,
+    "maxPerMinute": 60,
     "cooldownMs": 300000
   },
   "models": [
@@ -117,6 +117,6 @@
     "enabled": false,
     "total": 256,
     "baseIndex": 1,
-    "maxRetries": 3
+    "maxRetries": 20
   }
 }

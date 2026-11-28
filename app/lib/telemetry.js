@@ -9,8 +9,12 @@ const EVENT_LIMIT = 100;
 /* TPS and TTFT samples kept per model (their average is what the TUI shows). */
 const SAMPLE_LIMIT = 100;
 
-function localDay(now = new Date()) {
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+/*
+ * Days are UTC days so every counter in the adapter (today page, channel
+ * ledger) rolls over at the same moment: 00:00 UTC, 03:00 in Baghdad.
+ */
+function utcDay(now = new Date()) {
+  return now.toISOString().slice(0, 10);
 }
 
 /*
@@ -189,7 +193,7 @@ function emptyModel() {
 
 class Telemetry {
   constructor(file = null) {
-    this.startedAt = Date.now(); this.file = file; this.day = localDay(); this.persistenceError = null; this.persistenceBlocked = false;
+    this.startedAt = Date.now(); this.file = file; this.day = utcDay(); this.persistenceError = null; this.persistenceBlocked = false;
     this.active = new Map(); this.perModel = new Map(); this.archive = Object.create(null);
     this.speedSamples = Object.create(null); this.ttfsSamples = Object.create(null); this.speedEpoch = 0; this.events = [];
     for (const k of counters) this[k] = 0;
@@ -246,7 +250,7 @@ class Telemetry {
     return value;
   }
   rollover() {
-    const today = localDay();
+    const today = utcDay();
     if (today < this.day) { this.persistenceBlocked = true; this.persistenceError = 'System date moved backward; saved usage preserved'; return; }
     if (today !== this.day) {
       this.archive[this.day] = this.bucket();
