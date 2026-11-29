@@ -58,7 +58,9 @@ if /i "%~1"=="/bg" goto background
 if /i "%~1"=="--background" goto background
 chcp 65001 >nul
 set "OPENCODE_ADAPTER_NODE=%NODE_BIN%"
-start "" /b "%NODE_BIN%" "%~dp0start.js" --background
+rem Keep the background starter from writing over the live terminal dashboard.
+if not exist "%~dp0data" mkdir "%~dp0data"
+start "" /b "%NODE_BIN%" "%~dp0start.js" --background >>"%~dp0data\startup.log" 2>&1
 if "%TUI%"=="0" goto plain
 "%BUN_BIN%" "%~dp0monitor-opentui.mjs"
 if errorlevel 1 goto tui_failed
