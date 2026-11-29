@@ -20,6 +20,7 @@ const crypto = require('node:crypto');
 const { createTelemetry } = require('./lib/telemetry');
 const { createTransport, describeWait, containsImages } = require('./lib/transport');
 const { createCatalog, promptPolicy } = require('./lib/models');
+const { capVariant } = require('./lib/variant');
 const { resolveRuntimeDir, seedRuntime } = require('./lib/runtime');
 const { ChannelManager } = require('./lib/channels');
 
@@ -248,6 +249,7 @@ function modelPayload(model, cooldowns = {}) {
     catalog_source: 'opencode models',
   };
   if (model.variant) payload.reasoning_variant = model.variant;
+  if (model.variantCap) payload.reasoning_variant_cap = model.variantCap;
   return payload;
 }
 
@@ -437,12 +439,15 @@ const server = http.createServer(async (req, res) => {
     }
     let usage = null;
     try {
+      const requestedVariant = model.variant || body.variant || body.reasoning_effort || null;
+      const effectiveVariant = capVariant(model, requestedVariant);
+      if (effectiveVariant !== requestedVariant) log(`variant ${requestedVariant} capped to ${effectiveVariant} for ${model.id} (output ${model.output})`);
       result = await transport.complete({
         ...body,
         providerID: model.providerID,
         modelID: model.modelID,
         modelVision: model.vision === true,
-        variant: model.variant || body.reasoning_effort || null,
+        variant: effectiveVariant,
         systemMode: promptPolicyFor(model).systemMode,
         keepNative: promptPolicyFor(model).keepNative,
       }, res, requestId);

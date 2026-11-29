@@ -34,6 +34,8 @@ Finish active work, run `stop.cmd`, then `update.cmd`. It refuses local tracked 
 
 Chat Completions, native tool calls, streaming and image input on models marked as supporting it. DeepSeek V4.1 Flash was verified with image input and screenshot tool results; other vision declarations are catalogue metadata. `/v1/responses`, audio and video are not supported. Free-model limits and provider behaviour can change.
 
+On a 32k-output model a requested `max` reasoning effort can spend the whole answer budget thinking, so three truncated turns end the turn with `output-limit`. Models with `variantCap: "high"` run `high` when the client asks for `max`; every other effort passes through, `/v1/models` reports `reasoning_variant_cap`, and each clamp is logged.
+
 ## Privacy
 
 `app/data/` holds usage statistics, the channel ledger and the tunnel key. It is excluded from Git. Daily usage counters and channel starts/turns roll over at **00:00 UTC** (03:00 in Baghdad), so the dashboard, the ledger and the provider quota reset together. The gateway binds `127.0.0.1` only; the key is a local convenience, not a network secret.

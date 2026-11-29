@@ -30,14 +30,16 @@
       "context": 200000,
       "tools": true,
       "output": 32000,
-      "vision": true
+      "vision": true,
+      "variantCap": "high"
     },
     {
       "id": "glm-5.3-flash-free",
       "context": 200000,
       "tools": true,
       "output": 32000,
-      "vision": true
+      "vision": true,
+      "variantCap": "high"
     },
     {
       "id": "hy4-flash-free",
