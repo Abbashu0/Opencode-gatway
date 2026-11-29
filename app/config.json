@@ -118,7 +118,7 @@
   "channels": {
     "enabled": false,
     "total": 256,
-    "baseIndex": 1,
+    "baseIndex": 0,
     "maxRetries": 20
   }
 }
