@@ -74,6 +74,7 @@ const synthetic = {
   },
   transport: { cooldowns: {}, active: 0, waitingForTools: 0, cooldownMs: 0 },
   queue: { waiting: 0 },
+  channels: { enabled: true, total: 256, limited: 3, used: 4, untried: 252, current: 3, online: true, rows: [] },
 };
 
 async function liveState() {

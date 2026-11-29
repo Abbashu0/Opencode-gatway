@@ -4,8 +4,8 @@ import pricing from './pricing.js';
 const { estimateNano, estimateModel, estimateBucket, formatCost } = pricing;
 
 const P = {
-  bg: '#0b1119', panel: '#101c27', border: '#31465a', text: '#d9e6eb', muted: '#8295a4',
-  cyan: '#66e3d0', blue: '#96a9ff', green: '#a6e99d', amber: '#ffd089', red: '#ff8d8d',
+  bg: '#0a0a0a', panel: '#151515', border: '#484047', text: '#eeeeee', muted: '#9b9298',
+  cyan: '#fab283', blue: '#b99aee', green: '#7fd88f', amber: '#f5a742', red: '#e06c75',
 };
 const frames = ['\u280b', '\u2819', '\u2839', '\u2838', '\u283c', '\u2834', '\u2826', '\u2827', '\u2807', '\u280f'];
 const short = n => (n == null ? '\u2013' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1000 ? (n / 1000).toFixed(1) + 'K' : String(n));
@@ -100,6 +100,10 @@ export function createDashboard(renderer, initial = {}, options = {}) {
   connection.add(urlText);
   connection.add(keyText);
 
+  const channelProgress = panel(renderer, 'channel-progress', '  CHANNELS / DAILY LIMITS  ', { height: 3, flexShrink: 0 });
+  const channelProgressText = text(renderer, 'channel-progress-text');
+  channelProgress.add(channelProgressText);
+
   const models = panel(renderer, 'models', '  MODEL CATALOG  ', { height: 8, flexGrow: 0, flexShrink: 0, minHeight: 4 });
   const columns = text(renderer, 'columns', { height: 1, fg: P.muted });
   const rows = text(renderer, 'rows', { flexGrow: 1, flexShrink: 1, minHeight: 1 });
@@ -109,7 +113,7 @@ export function createDashboard(renderer, initial = {}, options = {}) {
   const activity = text(renderer, 'activity', { height: 6, fg: P.muted });
   const footer = text(renderer, 'footer', { height: 1, fg: P.muted });
 
-  for (const component of [summary, connection, models, activity]) home.add(component);
+  for (const component of [summary, connection, channelProgress, models, activity]) home.add(component);
 
   const historyRoot = new BoxRenderable(renderer, { id: 'history-root', width: '100%', flexGrow: 1, flexShrink: 1, minHeight: 1, flexDirection: 'column' });
   const historySummary = panel(renderer, 'history-summary', '  ALL RECORDED / USAGE  ', { height: 6 });
@@ -323,7 +327,7 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     const labels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const chunks = [];
     heatCells = [];
-    const colors = ['#385063', '#3f8b73', '#58b88d', '#78dca0', '#b0f2bb'];
+    const colors = ['#51454c', '#795d79', '#9d7cd8', '#d793a3', '#fab283'];
     for (let weekday = 0; weekday < 7; weekday++) {
       chunks.push([P.muted, '  ' + labels[weekday] + '  ']);
       for (let week = 0; week < 12; week++) {
@@ -383,10 +387,10 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     const ready = !!state.ready;
     const active = state.active || [];
     const spinner = frames[frame++ % frames.length];
-    const label = width < 96 ? '  OPENCODE ADAPTER' : '  OPENCODE ADAPTER  /  CONTROL ROOM';
+    const label = width < 112 ? '  OPENCODE ADAPTER' : '  OPENCODE ADAPTER  /  CONTROL ROOM';
     const tabs = '  [ TODAY ]  [ HISTORY ]  [ LOGS ]  [ CHANNELS ]';
     const stamp = state.day || dayKey(new Date());
-    const headerRight = (width >= 84 ? stamp + '   ' : '') + (ready ? '\u25cf ONLINE' : '\u25cb OFFLINE');
+    const headerRight = (width >= label.length + tabs.length + stamp.length + 16 ? stamp + '   ' : '') + (ready ? '\u25cf ONLINE' : '\u25cb OFFLINE');
     header.content = styled([
       [P.cyan, label],
       [page === 'today' ? P.cyan : P.muted, '  [ TODAY ]'],
@@ -443,15 +447,31 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     urlText.content = styled([[P.muted, '  BASE URL  '], [P.cyan, baseUrl(), hovered === 'url']]);
     keyText.content = styled([[P.muted, '  API KEY   '], [P.amber, String(state.localKey || 'unavailable'), hovered === 'key']]);
 
+    const channels = state.channels;
+    if (!channels?.enabled || !Number.isFinite(channels.total) || channels.total <= 0 || !Number.isFinite(channels.limited)) {
+      channelProgressText.content = styled([[P.muted, '  ' + (channels?.enabled === false ? 'Route64 channels not enabled' : 'Channel data unavailable')]]);
+    } else {
+      const totalChannels = Math.floor(channels.total);
+      const limited = Math.min(totalChannels, Math.max(0, Math.floor(channels.limited)));
+      const pct = 100 * limited / totalChannels;
+      const label = `  LIMITED ${limited}/${totalChannels}`;
+      const available = `  NOT MARKED LIMITED ${totalChannels - limited}`;
+      const percent = `  ${pct.toFixed(pct === 0 || pct === 100 ? 0 : 1)}%`;
+      const suffix = width >= 95 ? available : '';
+      const barWidth = Math.max(5, Math.min(40, width - 8 - label.length - percent.length - suffix.length));
+      const filled = limited ? Math.max(1, Math.round(barWidth * limited / totalChannels)) : 0;
+      channelProgressText.content = styled([[P.muted, label + '  '], [P.cyan, '━'.repeat(filled)], [P.border, '─'.repeat(barWidth - filled)], [P.cyan, percent], [P.muted, suffix]]);
+    }
+
     const all = state.models || [];
     const blocked = paused();
     const visible = filter === 'all' ? all : filter === 'free' ? all.filter(model => model.free) : all.filter(model => blocked[model.id]);
     const freeCount = all.filter(model => model.free).length;
-    const reservedLogRows = Math.max(1, Math.min(5, height - 22));
-    capacity = Math.max(1, Math.floor((height - 17 - reservedLogRows) / 2));
+    const reservedLogRows = Math.max(1, Math.min(5, height - 25));
+    capacity = Math.max(1, Math.floor((height - 20 - reservedLogRows) / 2));
     offset = Math.max(0, Math.min(offset, Math.max(0, visible.length - capacity)));
     const displayed = Math.min(capacity, Math.max(0, visible.length - offset));
-    const logRows = Math.max(1, height - 17 - displayed * 2);
+    const logRows = Math.max(1, height - 20 - displayed * 2);
     activity.height = logRows + 1;
     models.height = 4 + Math.max(1, displayed * 2);
     // When the live catalogue cannot be read, these rows are only the models

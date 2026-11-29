@@ -9,8 +9,8 @@ test('today uses spare height for recent activity and resizes safely', async () 
     createDashboard(renderer.renderer, {ready:true,models,events,active:[]});
     await renderer.renderOnce();
     let frame=renderer.captureCharFrame();
-    expect(frame).toContain('ACTIVITY · LAST 21');
-    expect(frame).toContain('event-29');
+    expect(frame).toContain('ACTIVITY · LAST 18');
+    expect(frame).toContain('event-32');
     expect(frame).toContain('event-49');
     renderer.resize(100,30);
     await renderer.renderOnce();

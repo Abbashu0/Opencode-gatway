@@ -24,6 +24,8 @@ setup-route64.cmd "C:\path\to\route64.conf"
 
 The tool copies the key into `app/data/route64` (git-ignored), starts the tunnel, fetches a page through it to prove it works, and only then enables channels in `app/data/settings.json`. `stop.cmd` stops the gateway and its tunnel. The dashboard's `C` page shows channel usage and limits. `setup-route64.cmd --check` shows what is installed and `--disable` goes back to the direct connection.
 
+The TODAY progress bar shows the fraction of configured channels currently marked limited. An active channel does not increase it unless it is marked limited. The remaining count is **not marked limited**, not a guarantee of available quota: untried channels and usage outside the gateway are not verified.
+
 The full ordered procedure, including creating the tunnel, is in [agent-setup.md](agent-setup.md) — written so a coding agent can drive it while you only sign in.
 
 ## Updates
