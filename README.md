@@ -14,6 +14,8 @@ The first run installs what is missing (Node.js, OpenCode CLI, dashboard package
 
 `Q` closes the dashboard only. `stop.cmd` stops the gateway.
 
+Click `[⏻ ]` at the top right, or press `O`, to stop or start the gateway while leaving the dashboard open. Tab names highlight on hover. TODAY and CHANNELS show a countdown to the next 00:00 UTC day rollover; this is not a promise that every provider limit resets then, so check each channel's recorded retry time.
+
 ## Route64 channels (optional)
 
 Channels give every request its own IPv6 source address inside your own Route64 `/56`, which spreads the free limit instead of burning one address. It needs your own free Route64 account and one WireGuard tunnel. Setup is one command once you have the tunnel's configuration file:

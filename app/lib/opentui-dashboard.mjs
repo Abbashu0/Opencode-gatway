@@ -5,7 +5,7 @@ const { estimateNano, estimateModel, estimateBucket, formatCost } = pricing;
 
 const P = {
   bg: '#0a0a0a', panel: '#151515', border: '#484047', text: '#eeeeee', muted: '#9b9298',
-  cyan: '#fab283', blue: '#b99aee', green: '#7fd88f', amber: '#f5a742', red: '#e06c75',
+  cyan: '#fab283', cyanHover: '#ffd0b0', mutedHover: '#c4bbc0', blue: '#b99aee', green: '#7fd88f', greenHover: '#b0efba', amber: '#f5a742', red: '#e06c75', redHover: '#f5a3a9',
 };
 const frames = ['\u280b', '\u2819', '\u2839', '\u2838', '\u283c', '\u2834', '\u2826', '\u2827', '\u2807', '\u280f'];
 const short = n => (n == null ? '\u2013' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1000 ? (n / 1000).toFixed(1) + 'K' : String(n));
@@ -14,6 +14,7 @@ const fit = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, Ma
 const clip = (s, n) => (String(s).length > n ? String(s).slice(0, Math.max(0, n - 1)) + '\u2026' : String(s));
 const right = (s, n) => String(s ?? '').padStart(n, ' ');
 const dayKey = d => d.toISOString().slice(0, 10);
+const utcCountdown = (now = Date.now()) => { const remaining=Math.max(0,86400000-(now%86400000)),seconds=Math.ceil(remaining/1000); return `${String(Math.floor(seconds/3600)).padStart(2,'0')}:${String(Math.floor(seconds%3600/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`; };
 const units = ms => {
   if (!Number.isFinite(ms) || ms <= 0) return '\u2013';
   if(ms < 60000)return Math.max(1,Math.ceil(ms/1000))+'s';
@@ -76,7 +77,7 @@ export function createDashboard(renderer, initial = {}, options = {}) {
   let feedback = '', feedbackColor = P.green, feedbackUntil = 0;
   let rowIds = [], hovered = '', page = 'today', historyView = 'days', selectedDay = null;
   let historyOffset = 0, historyRows = [], historyCapacity = 1, heatCells = [];
-  let logsOffset = 0, logsCapacity = 1, channelsOffset = 0, channelsCapacity = 1, channelsFilter='all', resetUntil = 0, resetBusy = false;
+  let logsOffset = 0, logsCapacity = 1, channelsOffset = 0, channelsCapacity = 1, channelsFilter='all', resetUntil = 0, resetBusy = false, powerBusy = false, powerAt = -1;
 
   const copy = options.copy || (() => Promise.resolve('failed'));
   const resetClock = options.resetClock || Date.now;
@@ -166,6 +167,14 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     [P.cyan, 'X'], [P.muted, ' reset TPS+TTFT  '],
     [P.cyan, 'Q'], [P.muted, ' close'],
   ];
+
+  async function togglePower() {
+    if(powerBusy || typeof options.togglePower !== 'function') return;
+    powerBusy=true; feedback='Switching gateway power…'; feedbackColor=P.amber; feedbackUntil=Date.now()+30000; update();
+    try { state=await options.togglePower(); feedback=state.gatewayOffline?'Gateway stopped':'Gateway started'; feedbackColor=P.green; }
+    catch(error) { feedback=error?.message||'Could not switch gateway power'; feedbackColor=P.red; }
+    finally { powerBusy=false; feedbackUntil=Date.now()+5000; update(); }
+  }
 
   async function resetSpeeds() {
     if (resetBusy) return;
@@ -365,8 +374,8 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     const current=c.current===null?'—':'CH-'+String(c.current+1).padStart(3,'0');
     const first='  TOTAL '+c.total+'   USED TODAY '+c.used+'   NOT TRIED TODAY '+c.untried;
     const second='  LIMITED '+c.limited+'   NOT MARKED LIMITED '+(c.total-c.limited)+'   CURRENT '+current+'   '+(c.online?'TUNNEL ON':'TUNNEL OFF');
-    const third='  UTC day counts only; not tried does not mean verified available.';
-    const fourth=c.problem?'  '+c.problem:'  CALLS/TOKENS: today, saved; CALLS = model turns, STARTS = lane leases; * means missing usage.';
+    const third='  UTC rollover in '+utcCountdown()+'; channel retry times may differ.';
+    const fourth=c.problem?'  '+c.problem:'  Untried not verified; TURNS = CALLS, STARTS = leases; * means missing usage.';
     channelSummaryText.content=styled([[P.cyan,clip(first,width-6)+'\n'],[c.online?P.green:P.amber,clip(second,width-6)+'\n'],[P.muted,clip(third,width-6)+'\n'],[c.problem?P.red:P.muted,clip(fourth,width-6)]]);
     const all=(c.rows||[]).filter(row=>channelsFilter==='all'||(channelsFilter==='limited'&&row.blockedUntil)||(channelsFilter==='used'&&row.attempts)||(channelsFilter==='untried'&&!row.attempts));channelsCapacity=Math.max(1,height-12);channelsOffset=Math.max(0,Math.min(channelsOffset,Math.max(0,all.length-channelsCapacity)));
     channelPanel.title='  CHANNEL STATUS / '+channelsFilter.toUpperCase()+'  '+(all.length?channelsOffset+1:0)+'-'+Math.min(all.length,channelsOffset+channelsCapacity)+' / '+all.length+'  ';
@@ -387,18 +396,25 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     const ready = !!state.ready;
     const active = state.active || [];
     const spinner = frames[frame++ % frames.length];
-    const label = width < 112 ? '  OPENCODE ADAPTER' : '  OPENCODE ADAPTER  /  CONTROL ROOM';
+    const label = width < 76 ? '  OC' : width < 112 ? '  OPENCODE ADAPTER' : '  OPENCODE ADAPTER  /  CONTROL ROOM';
     const tabs = '  [ TODAY ]  [ HISTORY ]  [ LOGS ]  [ CHANNELS ]';
     const stamp = state.day || dayKey(new Date());
-    const headerRight = (width >= label.length + tabs.length + stamp.length + 16 ? stamp + '   ' : '') + (ready ? '\u25cf ONLINE' : '\u25cb OFFLINE');
+    const power='  [⏻ ] ', headerStatus=ready?'\u25cf ONLINE':'\u25cb OFFLINE';
+    const showStatus=width>=label.length+tabs.length+headerStatus.length+power.length;
+    const headerRight = (width >= label.length + tabs.length + stamp.length + headerStatus.length + power.length + 5 ? stamp + '   ' : '') + (showStatus?headerStatus:'');
+    const gap=Math.max(0,width-label.length-tabs.length-headerRight.length-power.length);
+    powerAt=label.length+tabs.length+gap+headerRight.length+2;
+    const tabColor=id=>page===id?(hovered==='tab:'+id?P.cyanHover:P.cyan):(hovered==='tab:'+id?P.mutedHover:P.muted);
+    const powerColor=powerBusy?P.muted:state.gatewayOffline?(hovered==='power'?P.greenHover:P.green):(hovered==='power'?P.redHover:P.red);
     header.content = styled([
       [P.cyan, label],
-      [page === 'today' ? P.cyan : P.muted, '  [ TODAY ]'],
-      [page === 'history' ? P.cyan : P.muted, '  [ HISTORY ]'],
-      [page === 'logs' ? P.cyan : P.muted, '  [ LOGS ]'],
-      [page === 'channels' ? P.cyan : P.muted, '  [ CHANNELS ]'],
-      [P.muted, ' '.repeat(Math.max(2, width - label.length - tabs.length - headerRight.length - 2))],
+      [tabColor('today'), '  [ TODAY ]'],
+      [tabColor('history'), '  [ HISTORY ]'],
+      [tabColor('logs'), '  [ LOGS ]'],
+      [tabColor('channels'), '  [ CHANNELS ]'],
+      [P.muted, ' '.repeat(gap)],
       [ready ? P.green : P.red, headerRight],
+      [powerColor,power],
     ]);
     if (page === 'history') { updateHistory(); return; }
     if (page === 'logs') { updateLogs(); return; }
@@ -457,7 +473,8 @@ export function createDashboard(renderer, initial = {}, options = {}) {
       const label = `  LIMITED ${limited}/${totalChannels}`;
       const available = `  NOT MARKED LIMITED ${totalChannels - limited}`;
       const percent = `  ${pct.toFixed(pct === 0 || pct === 100 ? 0 : 1)}%`;
-      const suffix = width >= 95 ? available : '';
+      const timer = `  UTC RESET ${utcCountdown()}`;
+      const suffix = width >= 120 ? available+timer : timer;
       const barWidth = Math.max(5, Math.min(40, width - 8 - label.length - percent.length - suffix.length));
       const filled = limited ? Math.max(1, Math.round(barWidth * limited / totalChannels)) : 0;
       channelProgressText.content = styled([[P.muted, label + '  '], [P.cyan, '━'.repeat(filled)], [P.border, '─'.repeat(barWidth - filled)], [P.cyan, percent], [P.muted, suffix]]);
@@ -546,17 +563,20 @@ export function createDashboard(renderer, initial = {}, options = {}) {
 
   header.onMouseDown = event => {
     if (event.button !== 0) return;
-    const line = (width < 96 ? '  OPENCODE ADAPTER' : '  OPENCODE ADAPTER  /  CONTROL ROOM') + '  [ TODAY ]  [ HISTORY ]  [ LOGS ]  [ CHANNELS ]';
+    const line = (width < 76 ? '  OC' : width < 112 ? '  OPENCODE ADAPTER' : '  OPENCODE ADAPTER  /  CONTROL ROOM') + '  [ TODAY ]  [ HISTORY ]  [ LOGS ]  [ CHANNELS ]';
     const x = event.x - header.x;
     const todayAt = line.indexOf('[ TODAY ]');
     const historyAt = line.indexOf('[ HISTORY ]');
     const logsAt = line.indexOf('[ LOGS ]');
     const channelsAt = line.indexOf('[ CHANNELS ]');
-    if (x >= todayAt && x < todayAt + 9) { event.preventDefault(); switchPage('today'); }
+    if (x >= powerAt && x < powerAt + 4) { event.preventDefault(); void togglePower(); }
+    else if (x >= todayAt && x < todayAt + 9) { event.preventDefault(); switchPage('today'); }
     else if (x >= historyAt && x < historyAt + 11) { event.preventDefault(); switchPage('history'); }
     else if (x >= logsAt && x < logsAt + 8) { event.preventDefault(); switchPage('logs'); }
     else if (x >= channelsAt && x < channelsAt + 12) { event.preventDefault(); switchPage('channels'); }
   };
+  header.onMouseMove = event => { const x=event.x-header.x,line=(width<76?'  OC':width<112?'  OPENCODE ADAPTER':'  OPENCODE ADAPTER  /  CONTROL ROOM')+'  [ TODAY ]  [ HISTORY ]  [ LOGS ]  [ CHANNELS ]'; let target=x>=powerAt&&x<powerAt+4?'power':''; for(const [id,label] of [['today','[ TODAY ]'],['history','[ HISTORY ]'],['logs','[ LOGS ]'],['channels','[ CHANNELS ]']]){const at=line.indexOf(label);if(x>=at&&x<at+label.length)target='tab:'+id;} setHover(target); };
+  header.onMouseOut = () => { if(hovered==='power'||hovered.startsWith('tab:'))setHover(''); };
   heatText.onMouseDown = event => {
     if (event.button !== 0) return;
     const x = event.x - heatText.x;
@@ -634,6 +654,7 @@ export function createDashboard(renderer, initial = {}, options = {}) {
 
   function handle(key) {
     const name = String(key.name || '').toLowerCase();
+    if (name === 'o') { if(!key.repeated && key.eventType!=='repeat') void togglePower(); return; }
     if (name === 'q' || (name === 'c' && key.ctrl)) return 'quit';
     if (name === 'h') { switchPage(page === 'history' ? 'today' : 'history'); return; }
     if (name === 'l') { switchPage(page === 'logs' ? 'today' : 'logs'); return; }

@@ -1,4 +1,6 @@
 /app/data/
+/data/
+/app/local-original/
 /app/node_modules/
 /app/node-runtime/
 /*.conf

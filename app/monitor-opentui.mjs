@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createCliRenderer, createClipboard, createHostClipboard, createRendererClipboardAdapter } from '@opentui/core';
 import { createDashboard } from './lib/opentui-dashboard.mjs';
+import { createPowerControl, launchGatewayStarter } from './lib/monitor-power.mjs';
 
 /*
  * Terminal dashboard for the OpenCode Adapter, in the same shape as the other
@@ -17,6 +18,8 @@ import { createDashboard } from './lib/opentui-dashboard.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const configPath = process.env.OPENCODE_ADAPTER_CONFIG || path.join(root, 'config.json');
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+const data = process.env.OPENCODE_ADAPTER_DATA || path.join(root,'data');
+const stopMarker = path.join(data,'adapter-stop.requested');
 const base = `http://${config.host}:${config.port}`;
 const authorization = `Bearer ${config.apiKey}`;
 const shouldStart = process.argv.includes('--start');
@@ -51,7 +54,7 @@ async function resetTps() {
 
 function startAdapter() {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.env.OPENCODE_ADAPTER_NODE || 'node', [path.join(root, 'start.js'), '--background'], {
+    const child = spawn(process.env.OPENCODE_ADAPTER_NODE || 'node', [path.join(root, 'start.js'), '--background','--monitor-start'], {
       cwd: root, detached: true, windowsHide: true, stdio: 'ignore',
     });
     child.once('error', () => reject(new Error('Could not start the adapter. Check Node.js and data\\gateway.err.log.')));
@@ -59,6 +62,10 @@ function startAdapter() {
     child.unref();
   });
 }
+
+function runStop(){return new Promise((resolve,reject)=>{const child=spawn(process.env.OPENCODE_ADAPTER_NODE||'node',[path.join(root,'stop.js')],{cwd:root,windowsHide:true,stdio:'ignore'});child.once('error',()=>reject(Error('Could not launch stop command.')));child.once('exit',code=>code===0?resolve():reject(Error('Could not stop adapter. Check logs.')));});}
+async function isLive(){try{return (await fetch(base+'/live',{signal:AbortSignal.timeout(1500)})).ok;}catch{return false;}}
+const power=createPowerControl({isLive,start:()=>launchGatewayStarter({node:process.env.OPENCODE_ADAPTER_NODE||'node',script:path.join(root,'start.js'),cwd:root}),stop:runStop});
 
 let renderer;
 let clipboard;
@@ -69,6 +76,8 @@ let closed = false;
 let startupInProgress = false;
 let startupAttempts = 0;
 let nextStartupAt = 0;
+let powerInProgress = false, powerEpoch = 0;
+async function togglePower(){powerInProgress=true;powerEpoch++;try{const running=await power.toggle();if(running){try{state=await snapshot();}catch{state={...state,gatewayOffline:false,ready:false,problem:{type:'startup_in_progress',message:'Adapter started; connecting…'}};}}else state={...state,gatewayOffline:true,ready:false,problem:{type:'adapter_stopped',message:'Adapter stopped'},active:[]};return state;}finally{powerInProgress=false;}}
 
 function close() {
   if (closed) return;
@@ -98,13 +107,13 @@ try {
     const fallback = await clipboard.writeText(value, { destination: 'terminal-only' });
     return fallback.terminal.status === 'attempted' ? 'attempted' : 'failed';
   };
-  dashboard = createDashboard(renderer, state, { copy, resetTps });
+  dashboard = createDashboard(renderer, state, { copy, resetTps, togglePower });
   renderer.keyInput.on('keypress', key => { if (dashboard.handle(key) === 'quit') close(); });
   process.once('SIGINT', close);
   process.once('SIGTERM', close);
 
   function requestStartup() {
-    if (!shouldStart || startupInProgress || closed) return;
+    if (!shouldStart || startupInProgress || powerInProgress || closed || fs.existsSync(stopMarker)) return;
     startupInProgress = true;
     state = { ...state, problem: { type: 'startup_in_progress', message: 'Starting the adapter\u2026' } };
     dashboard.update(state);
@@ -120,12 +129,13 @@ try {
 
   let busy = false;
   timer = setInterval(async () => {
-    if (busy) return;
-    busy = true;
+    if (busy || powerInProgress) return;
+    busy = true; const epoch=powerEpoch;
     try {
-      state = await snapshot();
+      const next=await snapshot(); if(epoch!==powerEpoch)return; state=next;
       if (state.ready) { startupAttempts = 0; nextStartupAt = 0; }
     } catch {
+      if(epoch!==powerEpoch)return;
       state = {
         ...state, ready: false, gatewayOffline: true,
         problem: { type: 'gateway_offline', message: 'Adapter unavailable; showing cached data' },
@@ -133,7 +143,7 @@ try {
       };
     } finally {
       busy = false;
-      if (!closed) {
+      if (!closed && !powerInProgress && epoch===powerEpoch) {
         dashboard.update(state);
         const retryable = ['gateway_offline', 'startup_failed'];
         if (shouldStart && !state.ready && !startupInProgress && retryable.includes(state.problem?.type) && Date.now() >= nextStartupAt) requestStartup();

@@ -4,8 +4,8 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const root = __dirname;
-const data = path.join(root, 'data');
-const config = require(path.join(root, 'config.json'));
+const data = process.env.OPENCODE_ADAPTER_DATA || path.join(root, 'data');
+const config = require(process.env.OPENCODE_ADAPTER_CONFIG || path.join(root, 'config.json'));
 const base = `http://${config.host}:${config.port}`;
 
 async function alive() {
@@ -20,6 +20,8 @@ function commandLineOf(pid) {
 }
 
 async function main() {
+  fs.mkdirSync(data,{recursive:true});
+  fs.writeFileSync(path.join(data,'adapter-stop.requested'),String(Date.now()),{mode:0o600});
   if (!(await alive())) {
     console.log('Adapter is not running.');
     cleanupState();

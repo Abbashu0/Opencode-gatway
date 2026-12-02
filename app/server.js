@@ -46,7 +46,7 @@ try { if (fs.statSync(logFile).size > 5 * 1024 * 1024) fs.truncateSync(logFile, 
 
 const telemetry = createTelemetry(path.join(dataDir, 'usage.json'));
 let channels=null,channelStartupError=null;
-if(config.channels?.enabled){try{channels=new ChannelManager({dir:process.env.OPENCODE_CHANNELS_DIR||path.join(root,'data','route64'),total:config.channels.total||256,baseIndex:config.channels.baseIndex??1,log});void channels.start().catch(e=>{channelStartupError=e.message;log('Channel startup failed: '+e.message)});}catch(e){channelStartupError=e.message;log('Channel configuration failed: '+e.message);}}
+if(config.channels?.enabled){try{channels=new ChannelManager({dir:process.env.OPENCODE_CHANNELS_DIR||path.join(dataDir,'route64'),total:config.channels.total||256,baseIndex:config.channels.baseIndex??1,log});void channels.start().catch(e=>{channelStartupError=e.message;log('Channel startup failed: '+e.message)});}catch(e){channelStartupError=e.message;log('Channel configuration failed: '+e.message);}}
 
 const catalog = createCatalog(config, log);
 const startedAt = Date.now();

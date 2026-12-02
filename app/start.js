@@ -4,8 +4,8 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const root = __dirname;
-const data = path.join(root, 'data');
-const config = require(path.join(root, 'config.json'));
+const data = process.env.OPENCODE_ADAPTER_DATA || path.join(root, 'data');
+const config = require(process.env.OPENCODE_ADAPTER_CONFIG || path.join(root, 'config.json'));
 const base = `http://${config.host}:${config.port}`;
 fs.mkdirSync(data, { recursive: true });
 
@@ -17,6 +17,9 @@ async function live() {
 }
 
 async function main() {
+  const stopMarker=path.join(data,'adapter-stop.requested');
+  if(process.argv.includes('--monitor-start')) { if(fs.existsSync(stopMarker))return; }
+  else try{fs.rmSync(stopMarker,{force:true});}catch{}
   const background = process.argv.includes('--background') || process.argv.includes('/bg');
   if (await live()) {
     console.log('Adapter already running.');
