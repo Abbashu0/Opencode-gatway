@@ -2,6 +2,7 @@
 /data/
 /app/local-original/
 /app/node_modules/
+/node_modules/
 /app/node-runtime/
 /*.conf
 *.log
