@@ -32,3 +32,13 @@ jobs:
       - name: Dashboard tests
         working-directory: app
         run: bun test tests/channels-ui.test.mjs tests/layout-ui.test.mjs tests/output-ui.test.mjs tests/power-ui.test.mjs
+      - name: Live anonymous OpenCode smoke test
+        if: matrix.os == 'macos-15'
+        working-directory: app
+        timeout-minutes: 6
+        env:
+          SMOKE_MODEL: opencode/deepseek-v4.1-flash-free
+        run: |
+          npm install --global @opencode/cli@2.4.2
+          opencode --version
+          node tests/smoke.js
