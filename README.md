@@ -43,3 +43,17 @@ On a 32k-output model a requested `max` reasoning effort can spend the whole ans
 ## Privacy
 
 `app/data/` holds usage statistics, the channel ledger and the tunnel key. It is excluded from Git. Daily usage counters and channel starts/turns roll over at **00:00 UTC** (03:00 in Baghdad), so the dashboard, the ledger and the provider quota reset together. The gateway binds `127.0.0.1` only; the key is a local convenience, not a network secret.
+# macOS (experimental)
+
+The macOS launchers are preliminary and have not yet been tested on a Mac.
+Install Git, Node.js 22 or newer, OpenCode and Bun (1.3.14 or newer) on the
+Mac. In Terminal, clone this repository, then run `chmod +x *.command` once.
+Use `./start.command`, `./stop.command` and `./update.command`, or open the
+corresponding files in Finder. The first start installs the dashboard's npm
+dependencies. Without Bun, a basic monitor is used. The user must configure
+their own OpenCode providers and credentials; none are copied from another PC.
+
+Route64 is optional. To configure it, install a compatible native macOS
+`wireproxy` binary on PATH and run `./setup-route64.command /path/to/your.conf`
+with your own WireGuard configuration. It verifies the tunnel before enabling
+channels. Never share that configuration or the local data directory.

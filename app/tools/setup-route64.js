@@ -36,8 +36,9 @@ const dataDir = process.env.OPENCODE_ADAPTER_DATA || path.join(root, 'data');
 const dir = process.env.OPENCODE_CHANNELS_DIR || path.join(dataDir, 'route64');
 const templateFile = path.join(dir, 'template.conf');
 const ledgerFile = path.join(dir, 'channels.json');
-const workerBinary = path.join(dir, 'wireproxy.exe');
-const bundledBinary = path.join(__dirname, 'wireproxy.exe');
+const binaryName = process.platform === 'win32' ? 'wireproxy.exe' : 'wireproxy';
+const workerBinary = path.join(dir, binaryName);
+const bundledBinary = process.env.OPENCODE_WIREPROXY || path.join(__dirname, binaryName);
 const settingsFile = path.join(dataDir, 'settings.json');
 const BIND = '127.0.0.1:51005';
 
@@ -296,6 +297,7 @@ async function main() {
       say('wireproxy.exe was in use; the existing copy was kept.');
     }
   }
+  if (process.platform !== 'win32' && fs.existsSync(workerBinary)) fs.chmodSync(workerBinary, 0o700);
   say('Template written for ' + owner.address.split('/')[0] + ' (/56).');
   say('Private key and files stay in app\\data\\route64 (git-ignored).');
   say('Checking that the tunnel starts and answers on loopback...');

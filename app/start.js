@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const root = __dirname;
 const data = process.env.OPENCODE_ADAPTER_DATA || path.join(root, 'data');
@@ -68,7 +68,8 @@ async function main() {
     path.join(root, 'node_modules', '@oven', 'bun-windows-x64', 'bin', 'bun.exe'),
     path.join(root, 'node_modules', '@oven', 'bun-windows-aarch64', 'bin', 'bun.exe'),
     path.join(root, 'node_modules', '.bin', 'bun'),
-  ].find(candidate => fs.existsSync(candidate));
+    ...(process.platform === 'darwin' ? (process.env.PATH || '').split(path.delimiter).filter(Boolean).map(dir => path.join(dir, 'bun')) : []),
+  ].find(candidate => fs.existsSync(candidate) && spawnSync(candidate, [path.join(root, 'lib', 'bun-version.cjs')], { stdio: 'ignore', windowsHide: true, timeout: 5000 }).status === 0);
   if (process.stdout.isTTY) {
     if (bun) {
       const child = spawn(bun, [path.join(root, 'monitor-opentui.mjs')], { cwd: root, stdio: 'inherit' });

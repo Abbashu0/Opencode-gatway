@@ -1,0 +1,34 @@
+name: macOS validation
+on:
+  push:
+    branches: [macos-validation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install dependencies
+        run: npm ci --prefix app
+      - name: Check launchers and executable permissions
+        run: |
+          for file in *.command; do bash -n "$file"; test -x "$file"; done
+      - name: Offline adapter tests
+        working-directory: app
+        run: node --test tests/*.test.js
+      - name: Dashboard tests
+        working-directory: app
+        run: bun test tests/channels-ui.test.mjs tests/layout-ui.test.mjs tests/output-ui.test.mjs tests/power-ui.test.mjs
