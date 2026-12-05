@@ -14,6 +14,9 @@ async function alive() {
 
 function commandLineOf(pid) {
   try {
+    if (process.platform === 'darwin') {
+      return execFileSync('ps', ['-p', String(Number(pid)), '-o', 'command='], { encoding: 'utf8', timeout: 15000 }).trim();
+    }
     const script = `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}").CommandLine`;
     return execFileSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8', windowsHide: true, timeout: 15000 }).trim();
   } catch { return ''; }
@@ -44,7 +47,10 @@ async function main() {
     const command = pid ? commandLineOf(pid) : '';
     if (pid && /node(\.exe)?/i.test(command) && command.toLowerCase().includes(path.join(root, 'server.js').toLowerCase())) {
       console.log(`Shutdown route did not stop the adapter; stopping verified PID ${pid}.`);
-      try { execFileSync('taskkill', ['/PID', String(pid), '/F'], { windowsHide: true, timeout: 15000 }); } catch {}
+      try {
+        if (process.platform === 'darwin') process.kill(pid, 'SIGTERM');
+        else execFileSync('taskkill', ['/PID', String(pid), '/F'], { windowsHide: true, timeout: 15000 });
+      } catch {}
     } else {
       console.error('The adapter is still running and its PID could not be verified. Stop it manually.');
       process.exitCode = 1;

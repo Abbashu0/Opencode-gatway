@@ -15,8 +15,5 @@
   },
   "dependencies": {
     "@opentui/core": "0.8.4"
-  },
-  "optionalDependencies": {
-    "@oven/bun-windows-x64": "1.4.4"
   }
 }

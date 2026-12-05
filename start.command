@@ -15,7 +15,7 @@ if [ -f data/config.local.json ]; then
 fi
 if [ ! -d app/node_modules/@opentui/core ]; then
   echo 'Installing dashboard dependencies...'
-  npm --prefix app install
+  npm --prefix app ci
 fi
 if ! command -v bun >/dev/null; then
   echo 'Bun is not installed. The basic dashboard will be used. Install Bun from https://bun.sh/ for OpenTUI.'

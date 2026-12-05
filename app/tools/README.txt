@@ -1,9 +1,8 @@
-wireproxy.exe 1.1.3
-===================
+Wireproxy 1.1.3
+===============
 
-Bundled so a fresh clone can open a tunnel without a build step. The channel
-manager starts it once per channel with a generated loopback configuration; it
-is not a system-wide proxy and no Windows route or proxy setting is changed.
+The macOS setup downloads the matching release and verifies its SHA-256 hash.
+The channel manager uses a loopback proxy; system routes are not changed.
 
 Upstream: https://github.com/pufferffish/wireproxy (ISC licence)
 

@@ -10,5 +10,5 @@ if ! git diff --quiet || ! git diff --cached --quiet; then
 fi
 GIT_TERMINAL_PROMPT=0 git pull --ff-only
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.bun/bin:$HOME/.opencode/bin:$PATH"
-if command -v npm >/dev/null; then npm --prefix app install; fi
+if command -v npm >/dev/null; then npm --prefix app ci; fi
 echo 'Updated. Your local data was preserved.'

@@ -3,7 +3,7 @@
  * Terminal monitor for the OpenCode Adapter.
  *
  * Read-only: it calls /admin/telemetry with the local key and prints it.
- * Closing the monitor never stops the adapter (use stop.cmd for that).
+ * Closing the monitor never stops the adapter (use stop.command for that).
  */
 const path = require('node:path');
 const config = require(path.join(__dirname, 'config.json'));

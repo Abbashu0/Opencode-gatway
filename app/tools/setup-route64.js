@@ -18,6 +18,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { samePrefix56 } = require('../lib/ipv6-prefix');
 
 /*
  * Async on purpose: the channel bridge is an in-process HTTP server, so a
@@ -174,13 +175,13 @@ function mergeSettings(patch) {
   writePrivate(settingsFile, JSON.stringify(next, null, 2) + '\n');
 }
 
-async function verify(owner) {
+async function verify(owner, verifyDir) {
   const { ChannelManager } = require('../lib/channels');
   const config = require('../config.json');
-  if (!fs.existsSync(workerBinary)) throw new Error('wireproxy.exe is missing next to the template');
+  if (!fs.existsSync(path.join(verifyDir, binaryName))) throw new Error('wireproxy is missing next to the template');
   const log = line => process.env.SETUP_VERBOSE === '1' && console.log('  ' + line);
   const manager = new ChannelManager({
-    dir,
+    dir: verifyDir,
     total: config.channels?.total || 256,
     baseIndex: config.channels?.baseIndex ?? 1,
     log,
@@ -193,8 +194,8 @@ async function verify(owner) {
      * A listening loopback port only proves the process runs. Fetch an echo
      * service through the tunnel and require the answer to come from the
      * tunnel's own /56, otherwise the key, peer or endpoint is wrong and
-     * every model request would fail later. curl ships with Windows 10+; when
-     * it is absent the check is skipped instead of failing the setup.
+     * every model request would fail later. If curl is unavailable, setup
+     * fails rather than enabling a tunnel whose egress was never verified.
      *
      * Do not pass -6: the tunnel proxy is an IPv4 loopback address, so curl
      * would try to reach 127.0.0.1 over an IPv6 socket and fail with exit 7
@@ -204,8 +205,7 @@ async function verify(owner) {
      */
     const proxy = manager.current?.proxyPort;
     if (!proxy) throw new Error('the tunnel proxy port is unavailable');
-    // Compare the first three hextets: the channel address may differ in the
-    // fourth hextet's low byte, but it must stay inside the owner's prefix.
+    // The low byte of the fourth hextet can vary, but all 56 prefix bits match.
     const prefix = owner.parts.slice(0, 3).join(':').toLowerCase();
     let answer = '';
     let lastError = null;
@@ -219,7 +219,7 @@ async function verify(owner) {
         answer = (await curl(['-s', '--max-time', '20', '-x', 'http://127.0.0.1:' + proxy, 'https://api64.ipify.org'])).trim();
         break;
       } catch (error) {
-        if (error.code === 'ENOENT') return { state, prefix, egress: 'skipped (curl not found)' };
+        if (error.code === 'ENOENT') throw new Error('curl is required to verify the tunnel');
         lastError = error;
         if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 1000));
       }
@@ -229,7 +229,7 @@ async function verify(owner) {
       throw new Error('the tunnel started but no traffic came back' + exit + '; check that the Route64 tunnel is enabled and the file is current');
     }
     if (!/^[0-9a-f:]+$/i.test(answer)) throw new Error('the tunnel answered with an unexpected value: ' + answer.slice(0, 60));
-    if (!answer.toLowerCase().startsWith(prefix + ':')) {
+    if (!samePrefix56(answer, owner.address.split('/')[0])) {
       throw new Error('traffic left through ' + answer + ' instead of the tunnel prefix ' + prefix + '::/56');
     }
     return { state, prefix, egress: answer };
@@ -241,13 +241,13 @@ async function verify(owner) {
 async function main() {
   if (disable) {
     mergeSettings({ channelsEnabled: false });
-    say('Route64 channels are disabled. The tunnel files were kept in app\\data\\route64.');
+    say('Route64 channels are disabled. The tunnel files were kept in app/data/route64.');
     return;
   }
 
   if (check) {
     const summary = existingSummary();
-    if (!summary) throw new Error('no template at app\\data\\route64\\template.conf; run setup first');
+    if (!summary) throw new Error('no template at app/data/route64/template.conf; run setup first');
     say('Installed tunnel: ' + summary.address);
     say('Tunnel binary:   ' + (fs.existsSync(workerBinary) ? 'present' : 'MISSING'));
     say('Channel ledger:  ' + (fs.existsSync(ledgerFile) ? 'present' : 'not created yet'));
@@ -272,7 +272,7 @@ async function main() {
   if (!force) {
     try {
       const live = await fetch('http://' + config.host + ':' + config.port + '/live', { signal: AbortSignal.timeout(1500) });
-      if (live.ok) throw new Error('the gateway is running. Run stop.cmd first (or rerun with --force if you know it is a different install)');
+      if (live.ok) throw new Error('the gateway is running. Run ./stop.command first (or rerun with --force if you know it is a different install)');
     } catch (error) {
       if (/the gateway is running/.test(error.message)) throw error;
     }
@@ -285,23 +285,29 @@ async function main() {
     throw new Error('a different tunnel is already configured (' + previous.address + '); rerun with --force to replace it');
   }
 
-  writePrivate(templateFile, buildTemplate(owner));
-  fs.mkdirSync(dir, { recursive: true });
-  if (fs.existsSync(bundledBinary)) {
-    try {
-      fs.copyFileSync(bundledBinary, workerBinary);
-    } catch (error) {
-      // A leftover wireproxy may still hold the file; the same build is fine.
-      const same = fs.existsSync(workerBinary) && fs.statSync(workerBinary).size === fs.statSync(bundledBinary).size;
-      if (!same) throw new Error('cannot install wireproxy.exe: ' + error.message);
-      say('wireproxy.exe was in use; the existing copy was kept.');
-    }
+  // Verify in a separate private directory first: a bad replacement must not
+  // overwrite an existing working tunnel or its state.
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const candidate = fs.mkdtempSync(path.join(dataDir, 'route64-setup-'));
+  let verified;
+  try {
+    writePrivate(path.join(candidate, 'template.conf'), buildTemplate(owner));
+    const binary = fs.existsSync(bundledBinary) ? bundledBinary : workerBinary;
+    if (!fs.existsSync(binary)) throw new Error('wireproxy is missing; rerun setup');
+    fs.copyFileSync(binary, path.join(candidate, binaryName));
+    if (process.platform !== 'win32') fs.chmodSync(path.join(candidate, binaryName), 0o700);
+    say('Checking that the tunnel starts and answers on loopback...');
+    verified = await verify(owner, candidate);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.copyFileSync(path.join(candidate, binaryName), workerBinary);
+    if (process.platform !== 'win32') fs.chmodSync(workerBinary, 0o700);
+    writePrivate(templateFile, buildTemplate(owner));
+  } finally {
+    const resolved = fs.realpathSync(candidate);
+    if (path.dirname(resolved) !== fs.realpathSync(dataDir) || !path.basename(resolved).startsWith('route64-setup-')) throw new Error('Unsafe setup cleanup');
+    fs.rmSync(resolved, { recursive: true, force: true });
   }
-  if (process.platform !== 'win32' && fs.existsSync(workerBinary)) fs.chmodSync(workerBinary, 0o700);
-  say('Template written for ' + owner.address.split('/')[0] + ' (/56).');
-  say('Private key and files stay in app\\data\\route64 (git-ignored).');
-  say('Checking that the tunnel starts and answers on loopback...');
-  const verified = await verify(owner);
+  say('Private key and files stay in app/data/route64 (git-ignored).');
   /*
    * Enable channels only after the traffic check passed. A wrong tunnel file
    * must leave the gateway on the direct connection instead of making every
@@ -309,8 +315,8 @@ async function main() {
    */
   mergeSettings({ channelsEnabled: true });
   say('Route64 is configured: ' + verified.state.total + ' channels, first one is CH-' + String((verified.state.current ?? 0) + 1).padStart(3, '0') + '.');
-  say('Traffic check: ' + verified.egress + (verified.egress.startsWith('skipped') ? '' : ' (inside the tunnel /56).'));
-  say('Start the gateway with start.cmd; stop.cmd stops the gateway and its tunnel.');
+  say('Traffic check: ' + verified.egress + ' (inside the tunnel /56).');
+  say('Start the gateway with ./start.command; ./stop.command stops the gateway and its tunnel.');
 }
 
 main().catch(error => { fail(error.message); process.exitCode = 1; });

@@ -40,7 +40,7 @@ async function main() {
       if (await live()) break;
     }
     if (!(await live())) {
-      console.error('The adapter did not start. See data\\gateway.err.log');
+      console.error('The adapter did not start. See app/data/gateway.err.log');
       process.exitCode = 1;
       return;
     }
@@ -61,12 +61,10 @@ async function main() {
   }
 
   /*
-   * Prefer the OpenTUI dashboard (the same one start.cmd runs through Bun) and
+   * Prefer the OpenTUI dashboard running through Bun and
    * fall back to the plain terminal view when Bun or a terminal is missing.
    */
   const bun = [
-    path.join(root, 'node_modules', '@oven', 'bun-windows-x64', 'bin', 'bun.exe'),
-    path.join(root, 'node_modules', '@oven', 'bun-windows-aarch64', 'bin', 'bun.exe'),
     path.join(root, 'node_modules', '.bin', 'bun'),
     ...(process.platform === 'darwin' ? (process.env.PATH || '').split(path.delimiter).filter(Boolean).map(dir => path.join(dir, 'bun')) : []),
   ].find(candidate => fs.existsSync(candidate) && spawnSync(candidate, [path.join(root, 'lib', 'bun-version.cjs')], { stdio: 'ignore', windowsHide: true, timeout: 5000 }).status === 0);
