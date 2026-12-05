@@ -37,7 +37,7 @@ jobs:
         working-directory: app
         timeout-minutes: 6
         env:
-          SMOKE_MODEL: opencode/deepseek-v4.1-flash-free
+          SMOKE_MODEL: deepseek-v4.1-flash-free
         run: |
           npm install --global @opencode/cli@2.4.2
           opencode --version
