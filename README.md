@@ -48,8 +48,9 @@ On a 32k-output model a requested `max` reasoning effort can spend the whole ans
 The macOS launchers have been tested on GitHub-hosted macOS 15 on Apple
 Silicon and Intel. Automated checks covered the dashboard, start and stop,
 and a live streamed free-model request with a tool call and continuation.
-The optional Route64 tunnel and Finder interaction still require testing on
-the user's Mac; this is experimental support.
+Route64 setup, egress and a live request were also tested on both architectures
+using an owner's tunnel; each user's own tunnel and Finder interaction still
+need verification. This is experimental support.
 Install Git, Node.js 22 or newer, OpenCode and Bun (1.3.14 or newer) on the
 Mac. In Terminal, clone this repository, then run `chmod +x *.command` once.
 Use `./start.command`, `./stop.command` and `./update.command`, or open the
@@ -57,7 +58,7 @@ corresponding files in Finder. The first start installs the dashboard's npm
 dependencies. Without Bun, a basic monitor is used. The user must configure
 their own OpenCode providers and credentials; none are copied from another PC.
 
-Route64 is optional. To configure it, install a compatible native macOS
-`wireproxy` binary on PATH and run `./setup-route64.command /path/to/your.conf`
+Route64 is optional. To configure it, run `./setup-route64.command /path/to/your.conf`
 with your own WireGuard configuration. It verifies the tunnel before enabling
-channels. Never share that configuration or the local data directory.
+channels and downloads a pinned, checksum-verified native Wireproxy binary if
+one is not already available. Never share that configuration or the local data directory.
