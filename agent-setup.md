@@ -37,9 +37,10 @@ Stop the gateway using `./stop.command` before configuring a tunnel.
 Open [Route64 Manager](https://manager.route64.org/) in a visible browser.
 Hand control to the owner to sign in or register and complete MFA; wait for
 their return. Read the actual interface rather than assuming exact labels.
-Guide them through creating or selecting their own enabled IPv6 tunnelbroker
-tunnel using WireGuard. Confirm it has a routed IPv6 /56, distinct from the
-link's transfer /64.
+After they return control, operate the browser to create or select their own
+enabled IPv6 tunnelbroker tunnel using WireGuard. Involve the owner for choices
+or approvals you cannot make. Confirm it has a routed IPv6 /56, distinct from
+the link's transfer /64.
 
 Download the WireGuard configuration to an owner-private location. Inspect its
 shape locally without printing values: `[Interface]` requires `PrivateKey`
