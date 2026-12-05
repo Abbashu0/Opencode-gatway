@@ -49,6 +49,7 @@ jobs:
           trap 'node app/stop.js >/dev/null 2>&1 || true; rm -f "$RUNNER_TEMP/tunnel.conf"' EXIT
           if ! node app/tools/setup-route64.js "$RUNNER_TEMP/tunnel.conf" >"$RUNNER_TEMP/setup.log" 2>&1; then
             echo 'Route64 setup or egress verification failed; private diagnostics withheld.'
+            node -e 'const s=require("fs").readFileSync(process.argv[1],"utf8");for(const [pattern,label] of [[/Usage:/,"missing input"],[/no valid PrivateKey/,"invalid private key format"],[/no valid Peer PublicKey/,"invalid peer key format"],[/no traffic came back/,"no tunnel traffic"],[/tunnel did not start|Wireproxy executable missing/,"tunnel process failed"],[/instead of the tunnel prefix/,"unexpected egress prefix"],[/Cannot find module/,"missing module"]])if(pattern.test(s))console.log("Diagnostic:",label)' "$RUNNER_TEMP/setup.log"
             exit 1
           fi
           echo 'Route64 setup verified tunnel egress within the configured prefix.'

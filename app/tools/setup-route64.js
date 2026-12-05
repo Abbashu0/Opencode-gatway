@@ -53,7 +53,7 @@ const force = flag('--force');
  */
 const baseAt = args.indexOf('--base');
 const baseDir = baseAt >= 0 && args[baseAt + 1] ? path.resolve(args[baseAt + 1]) : process.cwd();
-const input = args.find((value, index) => !value.startsWith('-') && index !== baseAt + 1);
+const input = args.find((value, index) => !value.startsWith('-') && (baseAt < 0 || index !== baseAt + 1));
 
 const fail = (message) => { console.error('ERROR: ' + message); process.exitCode = 1; };
 const say = message => console.log(message);
