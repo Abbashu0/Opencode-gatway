@@ -33,7 +33,6 @@ jobs:
         working-directory: app
         run: bun test tests/channels-ui.test.mjs tests/layout-ui.test.mjs tests/output-ui.test.mjs tests/power-ui.test.mjs
       - name: Live anonymous OpenCode smoke test
-        if: matrix.os == 'macos-15'
         working-directory: app
         timeout-minutes: 6
         env:
@@ -41,4 +40,9 @@ jobs:
         run: |
           npm install --global @opencode/cli@2.4.2
           opencode --version
+          cd ..
+          ./start.command --background
+          curl --fail --silent --max-time 5 http://127.0.0.1:8095/live >/dev/null
+          ./stop.command
+          cd app
           node tests/smoke.js
