@@ -57,7 +57,7 @@ corresponding files in Finder. The first start installs the dashboard's npm
 dependencies. Without Bun, a basic monitor is used. The user must configure
 their own OpenCode providers and credentials; none are copied from another PC.
 
-Route64 is optional. To configure it, install a compatible native macOS
-`wireproxy` binary on PATH and run `./setup-route64.command /path/to/your.conf`
+Route64 is optional. To configure it, run `./setup-route64.command /path/to/your.conf`
 with your own WireGuard configuration. It verifies the tunnel before enabling
-channels. Never share that configuration or the local data directory.
+channels and downloads a pinned, checksum-verified native Wireproxy binary if
+one is not already available. Never share that configuration or the local data directory.
