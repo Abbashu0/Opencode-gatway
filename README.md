@@ -45,7 +45,11 @@ On a 32k-output model a requested `max` reasoning effort can spend the whole ans
 `app/data/` holds usage statistics, the channel ledger and the tunnel key. It is excluded from Git. Daily usage counters and channel starts/turns roll over at **00:00 UTC** (03:00 in Baghdad), so the dashboard, the ledger and the provider quota reset together. The gateway binds `127.0.0.1` only; the key is a local convenience, not a network secret.
 # macOS (experimental)
 
-The macOS launchers are preliminary and have not yet been tested on a Mac.
+The macOS launchers have been tested on GitHub-hosted macOS 15 on Apple
+Silicon and Intel. Automated checks covered the dashboard, start and stop,
+and a live streamed free-model request with a tool call and continuation.
+The optional Route64 tunnel and Finder interaction still require testing on
+the user's Mac; this is experimental support.
 Install Git, Node.js 22 or newer, OpenCode and Bun (1.3.14 or newer) on the
 Mac. In Terminal, clone this repository, then run `chmod +x *.command` once.
 Use `./start.command`, `./stop.command` and `./update.command`, or open the
