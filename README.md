@@ -43,6 +43,19 @@ Finish active work, run `stop.cmd`, then `update.cmd`. It refuses local tracked 
 
 Chat Completions, native tool calls, streaming and image input on models marked as supporting it. DeepSeek V4.1 Flash was verified with image input and screenshot tool results; other vision declarations are catalogue metadata. `/v1/responses`, audio and video are not supported. Free-model limits and provider behaviour can change.
 
+The declared context/output limits and text/image capability for Seaglass Alpha,
+Tidepool Alpha, SubQ Savant 1.4 and Tinsel Alpha reflect OpenCode's published
+model data, cross-checked with the detailed models.dev catalogue on 2026-12-06.
+Their tool support is catalogue-declared; these four individual tool/image
+paths and maximum limits have not been independently live-tested here. OpenCode
+also lists PDF/audio/video for some of these models, but this gateway does not
+support those inputs. Catalogue limits are not a guarantee of available quota.
+Sources: [Seaglass](https://opencode.ai/data/unknown/seaglass-alpha),
+[Tidepool](https://opencode.ai/data/unknown/tidepool-alpha),
+[SubQ](https://opencode.ai/data/subquadratic/subq-savant-1-4),
+[Tinsel](https://opencode.ai/data/unknown/tinsel-alpha), and
+[models.dev](https://models.dev/api.json).
+
 On a 32k-output model a requested `max` reasoning effort can spend the whole answer budget thinking, so three truncated turns end the turn with `output-limit`. Models with `variantCap: "high"` run `high` when the client asks for `max`; every other effort passes through, `/v1/models` reports `reasoning_variant_cap`, and each clamp is logged.
 
 ## Privacy
