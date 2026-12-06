@@ -68,6 +68,11 @@ Use `http://127.0.0.1:8095/v1` and the local key shown in the dashboard.
 Only Chat Completions is supported; `/v1/responses` is not. Model availability
 and capabilities vary. Channels do not guarantee available quota.
 
+The dashboard's EST. USD is a comparison against the dated paid reference in
+`app/lib/reference-pricing.json`, not the free OpenCode charge. Each rate
+names its source; stealth models and models without a verified reference remain
+unpriced. Past saved estimates are not retroactively recalculated.
+
 Finish active work, stop with `./stop.command`, run `./update.command`, then
 `./start.command`. Updates are fast-forward only and refuse tracked changes.
 Usage, tunnel credentials and channel state in `app/data/` stay local and
