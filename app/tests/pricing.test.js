@@ -34,7 +34,9 @@ test('uncached input, cached input and output use their own rates', () => {
 test('the DeepSeek peak window doubles the rate and an unpriced calendar year is N/A', () => {
   const usage = { prompt: 1000000, completion: 0, cached: 0 };
   assert.equal(requestCostNano('deepseek-v4.1-flash-free', usage, PEAK), 300000000);
-  assert.equal(requestCostNano('deepseek-v4.1-flash-free', usage, Date.parse('2027-01-06T02:00:00Z')), null);
+  assert.equal(requestCostNano('deepseek-v4.1-flash-free', usage, Date.parse('2027-01-06T02:00:00Z')), 300000000);
+  assert.equal(requestCostNano('deepseek-v4.1-flash-free', usage, Date.parse('2027-02-05T02:00:00Z')), 150000000);
+  assert.equal(requestCostNano('deepseek-v4.1-flash-free', usage, Date.parse('2028-01-03T02:00:00Z')), null);
 });
 
 test('a cached share needs a stated cached count only when the rates differ', () => {
@@ -67,14 +69,13 @@ test('hy4-flash-free is priced at the Tencent Hy4 Flash list rate', () => {
   assert.equal(formatCost(estimateModel('hy4-flash-free', { requests: 1, costReported: 1, costNanoUsd: 9700000 })), '$0.009700');
 });
 
-test('open-weight families without a first-party price use the marketplace median', () => {
-  // NVIDIA and Reflection serve these free; the entry records the median paid listing.
+test('open-weight families use a named hosting provider reference price', () => {
   assert.equal(referenceId('nemotron-3.5-lightning-free'), 'nemotron-3.5-lightning');
   assert.equal(referenceId('nemotron-3.5-super-vl-free'), 'nemotron-3.5-super-vl-120b-a12b');
   assert.equal(referenceId('beam-free'), 'beam-1.0-501b-a23b');
   const input = id => requestCostNano(id, { prompt: 1000000, completion: 0, cached: 0 }, OFF_PEAK);
   assert.equal(input('nemotron-3.5-lightning-free'), 60000000);
-  assert.equal(input('nemotron-3.5-super-vl-free'), 200000000);
+  assert.equal(input('nemotron-3.5-super-vl-free'), 150000000);
   assert.equal(input('beam-free'), 400000000);
 });
 

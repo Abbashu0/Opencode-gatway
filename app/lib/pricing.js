@@ -28,12 +28,15 @@ function cacheInfo(row = {}) {
 
 function requestRates(id, prompt, at, rates = catalog.models) {
   const key = referenceId(id);
-  const entry = Object.hasOwn(rates, key) ? rates[key] : null;
-  const r = entry?.rates;
-  if (!valid(prompt) || !valid(at) || !Array.isArray(r) || !r.length || !r.every(a => Array.isArray(a) && a.length === 3 && a.every(n => Number.isFinite(n) && n >= 0))) return null;
+  let entry = Object.hasOwn(rates, key) ? rates[key] : null;
+  if (!valid(prompt) || !valid(at)) return null;
   const d = new Date(at);
-  if (!Number.isFinite(d.getTime())) return null;
-  if (entry.validThrough && d.toISOString().slice(0, 10) > entry.validThrough) return null;
+  if (!Number.isFinite(d.getTime()) || !entry) return null;
+  const date = d.toISOString().slice(0, 10);
+  if (entry.validFrom && date < entry.validFrom) entry = entry.previous && (!entry.previous.validThrough || date <= entry.previous.validThrough) ? entry.previous : null;
+  if (!entry || entry.validThrough && date > entry.validThrough) return null;
+  const r = entry.rates;
+  if (!Array.isArray(r) || !r.length || !r.every(a => Array.isArray(a) && a.length === 3 && a.every(n => Number.isFinite(n) && n >= 0))) return null;
   if (r.length === 1) return r[0];
   const tier = entry.tier;
   if (r.length !== 2) return null;
@@ -42,8 +45,9 @@ function requestRates(id, prompt, at, rates = catalog.models) {
     const h = d.getUTCHours(), day = d.getUTCDay();
     if (day === 0 || day === 6 || !((h >= 1 && h < 4) || (h >= 6 && h < 10))) return r[0];
     const beijing = new Date(at + 8 * 3600000).toISOString().slice(0, 10);
-    if (Number(beijing.slice(0, 4)) !== tier.calendarYear || !Array.isArray(tier.holidays)) return null;
-    return r[tier.holidays.some(([a, b]) => beijing >= a && beijing <= b) ? 0 : 1];
+    const year = beijing.slice(0, 4), holidays = tier.calendars?.[year] || (Number(year) === tier.calendarYear ? tier.holidays : null);
+    if (!Array.isArray(holidays)) return null;
+    return r[holidays.some(([a, b]) => beijing >= a && beijing <= b) ? 0 : 1];
   }
   return null;
 }

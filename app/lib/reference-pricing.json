@@ -1,5 +1,5 @@
 {
-  "asOf": "2026-11-18",
+  "asOf": "2026-12-06",
   "unit": "USD per 1 million tokens: [uncached input, cached input, output]",
   "fx": {
     "CNYperUSD": 6.7118,
@@ -54,7 +54,40 @@
             "2026-10-07"
           ]
         ],
-        "calendarSource": "https://en.bjhd.gov.cn/workinginhaidian/supportingservices/publicholidays/202512/t20251211_4797062.shtml"
+        "calendarSource": "https://en.bjhd.gov.cn/workinginhaidian/supportingservices/publicholidays/202512/t20251211_4797062.shtml",
+        "calendars": {
+          "2027": [
+            [
+              "2027-01-01",
+              "2027-01-03"
+            ],
+            [
+              "2027-02-05",
+              "2027-02-13"
+            ],
+            [
+              "2027-04-03",
+              "2027-04-05"
+            ],
+            [
+              "2027-05-01",
+              "2027-05-05"
+            ],
+            [
+              "2027-06-09",
+              "2027-06-09"
+            ],
+            [
+              "2027-09-15",
+              "2027-09-15"
+            ],
+            [
+              "2027-10-01",
+              "2027-10-07"
+            ]
+          ]
+        },
+        "calendarSource2027": "https://english.www.gov.cn/policies/latestreleases/202611/06/content_WS6aed74dcc6d00ca5f9a0e22e.html"
       }
     },
     "muse-ember": {
@@ -80,13 +113,13 @@
     "glm-5.3-flash": {
       "rates": [
         [
-          0.11919306296373551,
-          0.03426800560207396,
-          0.41717572037307427
+          0.15,
+          0.03,
+          0.5
         ]
       ],
-      "source": "https://help.aliyun.com/en/model-studio/glm-5-3-flash-by-zhipu",
-      "note": "Zhipu direct via Alibaba Beijing; CNY 0.8/0.23/2.8 converted at 6.7118 CNY/USD (CFETS 2026-11-18)."
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "note": "Z.AI standard USD API, input/cache read/output; excludes cache storage."
     },
     "qwen-3.8-flash": {
       "rates": [
@@ -102,24 +135,24 @@
     "mimo-2.6-flash": {
       "rates": [
         [
-          0.14899132870466938,
-          0.002979826574093388,
-          0.29798265740933877
+          0.14,
+          0.0028,
+          0.28
         ]
       ],
-      "source": "https://mimo.mi.com/docs/en-US/pricing",
-      "note": "CNY real-time API; FX 6.7118 CNY/USD."
+      "source": "https://mimo.mi.com/models/en-US/mimo-v2.6-flash",
+      "note": "Xiaomi MiMo overseas real-time API USD price."
     },
     "mimo-2.6-pro": {
       "rates": [
         [
-          0.4469739861140081,
-          0.0037247832176167347,
-          0.8939479722280163
+          0.435,
+          0.0036,
+          0.87
         ]
       ],
-      "source": "https://mimo.mi.com/docs/en-US/pricing",
-      "note": "CNY real-time API; FX 6.7118 CNY/USD."
+      "source": "https://mimo.mi.com/models/en-US/mimo-v2.6-pro",
+      "note": "Xiaomi MiMo overseas real-time API USD price."
     },
     "minimax-m3.1-flash": {
       "rates": [
@@ -135,13 +168,25 @@
     "solar-mini-4": {
       "rates": [
         [
-          0.1,
-          0.01,
-          0.4
+          0.05,
+          0.005,
+          0.2
         ]
       ],
-      "source": "https://console.upstage.ai/ko/docs/models/solar-mini-4",
-      "note": "Standard API."
+      "source": "https://console.upstage.ai/docs/models/solar-mini-4",
+      "validFrom": "2026-12-06",
+      "validThrough": "2026-12-28",
+      "previous": {
+        "rates": [
+          [
+            0.1,
+            0.01,
+            0.4
+          ]
+        ],
+        "validThrough": "2026-12-05"
+      },
+      "note": "Upstage published current discounted price for Solar Mini 4; the pinned original is deprecated Dec 30 KST. Conservative cutoff accounts for timezone. The generic Upstage alias routes to Mini 4.5; DeepAI routing is not independently verified."
     },
     "gpt-6-luna": {
       "rates": [
@@ -227,12 +272,12 @@
       "rates": [
         [
           1.4,
-          0.28,
+          0.26,
           4.4
         ]
       ],
-      "source": "https://www.alibabacloud.com/help/en/model-studio/glm-5-3",
-      "note": "Alibaba international Singapore."
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "note": "Z.AI standard USD API; excludes cache storage."
     },
     "kimi-k3": {
       "rates": [
@@ -334,14 +379,24 @@
     "gemini-4-argon": {
       "rates": [
         [
-          2,
-          0.1,
-          10
+          4,
+          0.2,
+          20
         ]
       ],
       "source": "https://ai.google.dev/gemini-api/docs/pricing",
-      "note": "Standard through 2026-11-30; update rates for December.",
-      "validThrough": "2026-11-30"
+      "validFrom": "2026-12-02",
+      "previous": {
+        "rates": [
+          [
+            2,
+            0.1,
+            10
+          ]
+        ],
+        "validThrough": "2026-11-30"
+      },
+      "note": "Google standard API after Dec 1 price change; boundary timezone unspecified, so Dec 1 UTC is unpriced. Prior rates preserved through Nov 30."
     },
     "gemini-4-hydrogen": {
       "rates": [
@@ -357,25 +412,46 @@
     "gemini-4-carbon": {
       "rates": [
         [
-          2,
-          0.1,
-          10
+          4,
+          0.2,
+          20
         ]
       ],
-      "source": "https://cloud.google.com/model-garden/pricing?hl=en_GB",
-      "note": "Google Cloud global standard through 2026-11-30; update for December.",
-      "validThrough": "2026-11-30"
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "validFrom": "2026-12-02",
+      "previous": {
+        "rates": [
+          [
+            2,
+            0.1,
+            10
+          ]
+        ],
+        "validThrough": "2026-11-30"
+      },
+      "note": "Google standard API after Dec 1 price change; boundary timezone unspecified, so Dec 1 UTC is unpriced. Prior rates preserved through Nov 30."
     },
     "qwen-3.8-max-prime": {
       "rates": [
         [
-          3.301,
-          3.301,
-          9.902
+          4,
+          0.5,
+          12
         ]
       ],
-      "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
-      "note": "Beijing Prime variant. Reference uses full input price for all input: model not listed among supported cache discount models at https://docs.qwencloud.com/developer-guides/run-and-scale/context-cache. No undocumented discount assumed."
+      "source": "https://openrouter.ai/qwen/qwen3.8-max-prime/providers",
+      "validFrom": "2026-12-06",
+      "previous": {
+        "rates": [
+          [
+            3.301,
+            3.301,
+            9.902
+          ]
+        ],
+        "validThrough": "2026-12-05"
+      },
+      "note": "Current OpenRouter published exact-model comparison; prior Beijing comparison preserved for earlier stored usage. Not a DeepAI charge."
     },
     "hy4-flash": {
       "rates": [
@@ -385,30 +461,30 @@
           0.281
         ]
       ],
-      "source": "https://models.dev/api.json (llmgateway-providers tencent/hy4-flash via Tencent Cloud; opencode/hy4-flash-free has canonical tencent/hy4-flash)",
-      "note": "Tencent Hy4 Flash list price, read 2026-11-22. Resellers can be cheaper (OpenRouter 0.035/0.0015/0.1405); the first-party Tencent Cloud rate is used."
+      "source": "https://www.tencent.com/tencent-launches-hy4-flash-to-power-high-speed-cost-efficient-ai-deployment-for-everyday-workflows/",
+      "note": "Tencent official USD list price; expired introductory promotion excluded."
     },
     "nemotron-3.5-lightning": {
       "rates": [
         [
           0.06,
           0.03,
-          0.2
+          0.16
         ]
       ],
-      "source": "https://models.dev/api.json, read 2026-11-22; median of 11 paid marketplace listings (nebius, wandb, openrouter, nano-gpt, nano-gpt, vercel, runinfra, thinkingmachines, thinkingmachines, pioneer, kilo)",
-      "note": "Open weights. The model author serves it free, so there is no first-party list price; the estimate uses the median paid marketplace rate and is not a bill."
+      "source": "https://deepinfra.com/nvidia/NVIDIA-Nemotron-3.5-Lightning",
+      "note": "DeepInfra published hosting reference for NVIDIA open weights, not the free OpenCode charge."
     },
     "nemotron-3.5-super-vl-120b-a12b": {
       "rates": [
         [
-          0.2,
-          0.04,
+          0.15,
+          0.02,
           0.5
         ]
       ],
-      "source": "https://models.dev/api.json, read 2026-11-22; median of 16 paid marketplace listings (togetherai, nebius, wandb, cheapest-token, openrouter, moneo, nano-gpt, digitalocean, vercel, commandcode, venice, thinkingmachines, thinkingmachines, cortecs, pioneer, kilo)",
-      "note": "Open weights. The model author serves it free, so there is no first-party list price; the estimate uses the median paid marketplace rate and is not a bill."
+      "source": "https://www.together.ai/pricing",
+      "note": "Together AI published hosting reference for NVIDIA open weights, not the free OpenCode charge."
     },
     "beam-1.0-501b-a23b": {
       "rates": [
@@ -418,8 +494,156 @@
           1.2
         ]
       ],
-      "source": "https://models.dev/api.json, read 2026-11-22; median of 11 paid marketplace listings (llmgateway, togetherai, nebius, wandb, openrouter, infersia, cloudflare-ai-gateway, nano-gpt, edenai, llmgateway-providers, kilo)",
-      "note": "Open weights. The model author serves it free, so there is no first-party list price; the estimate uses the median paid marketplace rate and is not a bill."
+      "source": "https://www.together.ai/pricing",
+      "note": "Together AI published hosting reference for Reflection open weights, not the free OpenCode charge."
+    },
+    "glm-5.4": {
+      "rates": [
+        [
+          1.4,
+          0.26,
+          4.4
+        ]
+      ],
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "note": "Z.AI standard USD API; excludes cache storage."
+    },
+    "claude-haiku-5-5": {
+      "rates": [
+        [
+          0.1,
+          0.01,
+          0.5
+        ],
+        [
+          0.5,
+          0.05,
+          2.5
+        ]
+      ],
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "note": "Anthropic standard API: <=100K / >100K total input, cache writes excluded.",
+      "tier": {
+        "type": "input",
+        "threshold": 100000
+      }
+    },
+    "gpt-6.2-sol": {
+      "rates": [
+        [
+          2,
+          0.1,
+          10
+        ],
+        [
+          4,
+          0.2,
+          15
+        ]
+      ],
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+      "note": "OpenAI standard API: <=272K / >272K input, cache writes excluded.",
+      "tier": {
+        "type": "input",
+        "threshold": 272000
+      }
+    },
+    "gpt-6.2-astra": {
+      "rates": [
+        [
+          8,
+          0.4,
+          40
+        ],
+        [
+          16,
+          0.8,
+          60
+        ]
+      ],
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+      "note": "OpenAI standard API: <=272K / >272K input, cache writes excluded.",
+      "tier": {
+        "type": "input",
+        "threshold": 272000
+      }
+    },
+    "gemini-4-neon": {
+      "rates": [
+        [
+          3,
+          0.15,
+          15
+        ]
+      ],
+      "source": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-neon/",
+      "note": "Google Gemini API standard price."
+    },
+    "minimax-m4": {
+      "rates": [
+        [
+          0.8,
+          0.05,
+          3.1
+        ]
+      ],
+      "source": "https://platform.minimax.io/docs/pricing/overview",
+      "note": "MiniMax standard API."
+    },
+    "step-5": {
+      "rates": [
+        [
+          1,
+          0.1,
+          2.7
+        ]
+      ],
+      "source": "https://platform.stepfun.ai/docs/en/guides/pricing/details",
+      "note": "StepFun standard API; output includes reasoning."
+    },
+    "ergo-1.0": {
+      "rates": [
+        [
+          1,
+          0.03,
+          3
+        ]
+      ],
+      "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html",
+      "note": "Amazon Ergo 1.0, Bedrock Global on-demand; cache writes excluded."
+    },
+    "inkling-2-mini": {
+      "rates": [
+        [
+          0.15,
+          0.015,
+          0.5
+        ]
+      ],
+      "source": "https://tinker-docs.thinkingmachines.ai/tinker/models/models_and_pricing/",
+      "note": "Thinking Machines Tinker paid base model prefill / cached prefill / sample reference; not a DeepAI or OpenCode charge."
+    },
+    "subq-savant-1.4": {
+      "rates": [
+        [
+          0.1,
+          0.01,
+          0.5
+        ]
+      ],
+      "source": "https://docs.subq.ai/using-the-api/models/",
+      "note": "SubQ API text input/cache/output; image input differs and is not separately metered here."
+    },
+    "deepseek-v4.1-flash-fast": {
+      "rates": [
+        [
+          0.5,
+          0.01,
+          2
+        ]
+      ],
+      "source": "https://modal.com/library/deepseek/deepseek-v4-1-flash-1017-fast",
+      "note": "Modal published DeepSeek V4.1 Flash 1017 Fast hosting reference; not a DeepAI charge."
     }
   },
   "unpriced": {
@@ -427,7 +651,7 @@
       "reason": "No verified public API token price for this exact model."
     },
     "deepai-cyber": {
-      "reason": "No verified public API token price for this exact model."
+      "reason": "Exact upstream model identity is not independently verified; new requests are not priced."
     },
     "flint": {
       "reason": "No paid listing for recursive/flint in the catalogue read 2026-11-22; every provider lists it at $0."
@@ -440,6 +664,12 @@
     },
     "tidepool-alpha": {
       "reason": "OpenCode-only free model with no published family or price."
+    },
+    "seaglass-alpha-free": {
+      "reason": "Stealth model: the exact underlying model and paid reference price are not verified."
+    },
+    "tinsel-alpha-free": {
+      "reason": "Stealth model: the exact underlying model and paid reference price are not verified."
     }
   },
   "aliases": {
@@ -452,7 +682,8 @@
     "beam-free": "beam-1.0-501b-a23b",
     "flint-40b-free": "flint",
     "iceman-free": "iceman",
-    "tidepool-alpha-free": "tidepool-alpha"
+    "tidepool-alpha-free": "tidepool-alpha",
+    "subq-savant-1.4-free": "subq-savant-1.4"
   },
   "usage": "Reference list price of the model family, in USD per 1M tokens. The free lane bills nothing; this is an estimate of what the same consumption would cost at the provider's published rates. Add an entry to models, or an alias, to price another model."
 }

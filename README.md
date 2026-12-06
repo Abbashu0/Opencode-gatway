@@ -28,6 +28,11 @@ The tool copies the key into `app/data/route64` (git-ignored), starts the tunnel
 
 The TODAY progress bar shows the fraction of configured channels currently marked limited. An active channel does not increase it unless it is marked limited. The remaining count is **not marked limited**, not a guarantee of available quota: untried channels and usage outside the gateway are not verified.
 
+The dashboard's EST. USD is a comparison against the dated paid reference in
+`app/lib/reference-pricing.json`, not the free OpenCode charge. Each rate
+names its source; stealth models and models without a verified reference remain
+unpriced. Past saved estimates are not retroactively recalculated.
+
 The full ordered procedure, including creating the tunnel, is in [agent-setup.md](agent-setup.md) — written so a coding agent can drive it while you only sign in.
 
 ## Updates
