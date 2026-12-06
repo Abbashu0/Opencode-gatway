@@ -108,11 +108,29 @@
     },
     {
       "id": "seaglass-alpha-free",
+      "context": 1048576,
+      "tools": true,
       "output": 131072
     },
     {
       "id": "tidepool-alpha-free",
+      "context": 1048576,
+      "tools": true,
       "output": 131072
+    },
+    {
+      "id": "subq-savant-1.4-free",
+      "context": 4194304,
+      "output": 4194304,
+      "vision": true,
+      "tools": true
+    },
+    {
+      "id": "tinsel-alpha-free",
+      "context": 1048576,
+      "output": 524288,
+      "vision": true,
+      "tools": true
     }
   ],
   "channels": {

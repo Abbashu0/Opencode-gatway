@@ -68,6 +68,18 @@ Use `http://127.0.0.1:8095/v1` and the local key shown in the dashboard.
 Only Chat Completions is supported; `/v1/responses` is not. Model availability
 and capabilities vary. Channels do not guarantee available quota.
 
+The context/output limits and text/image capability declared for Seaglass
+Alpha, Tidepool Alpha, SubQ Savant 1.4 and Tinsel Alpha reflect OpenCode's
+published model data, cross-checked with models.dev on 2026-12-06. Their tool
+support is catalogue-declared; individual tool/image paths and maximum limits
+have not been independently live-tested here. The gateway does not support the
+PDF/audio/video inputs listed for some models. Catalogue limits are not a
+guarantee of available quota. Sources: [Seaglass](https://opencode.ai/data/unknown/seaglass-alpha),
+[Tidepool](https://opencode.ai/data/unknown/tidepool-alpha),
+[SubQ](https://opencode.ai/data/subquadratic/subq-savant-1-4),
+[Tinsel](https://opencode.ai/data/unknown/tinsel-alpha), and
+[models.dev](https://models.dev/api.json).
+
 The dashboard's EST. USD is a comparison against the dated paid reference in
 `app/lib/reference-pricing.json`, not the free OpenCode charge. Each rate
 names its source; stealth models and models without a verified reference remain
