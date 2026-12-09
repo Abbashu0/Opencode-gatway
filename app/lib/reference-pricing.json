@@ -1,5 +1,5 @@
 {
-  "asOf": "2026-12-06",
+  "asOf": "2026-12-09",
   "unit": "USD per 1 million tokens: [uncached input, cached input, output]",
   "fx": {
     "CNYperUSD": 6.7118,
@@ -644,6 +644,18 @@
       ],
       "source": "https://modal.com/library/deepseek/deepseek-v4-1-flash-1017-fast",
       "note": "Modal published DeepSeek V4.1 Flash 1017 Fast hosting reference; not a DeepAI charge."
+    },
+    "muse-ember-1.1": {
+      "rates": [
+        [
+          0.07,
+          0.002,
+          0.35
+        ]
+      ],
+      "source": "https://dev.meta.ai/docs/pricing-rate-limits",
+      "note": "Muse Ember 1.1 standard list-price comparison; actual provider may be free during promotion.",
+      "validFrom": "2026-12-08"
     }
   },
   "unpriced": {
@@ -683,7 +695,8 @@
     "flint-40b-free": "flint",
     "iceman-free": "iceman",
     "tidepool-alpha-free": "tidepool-alpha",
-    "subq-savant-1.4-free": "subq-savant-1.4"
+    "subq-savant-1.4-free": "subq-savant-1.4",
+    "muse-ember-1.1-free": "muse-ember-1.1"
   },
   "usage": "Reference list price of the model family, in USD per 1M tokens. The free lane bills nothing; this is an estimate of what the same consumption would cost at the provider's published rates. Add an entry to models, or an alias, to price another model."
 }
