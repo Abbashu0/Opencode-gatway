@@ -17,6 +17,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const os = require('node:os');
 const { createTelemetry, StreamUsageObserver } = require('./lib/telemetry');
 const { createTransport, describeWait, containsImages } = require('./lib/transport');
 const { createHistoryDebug } = require('./lib/history-debug');
@@ -84,6 +85,15 @@ const runtimeDir = seedRuntime(path.resolve(root, config.runtime || 'runtime'), 
 
 const failure = (status, type, message, extra) => Object.assign(new Error(message), { status, type }, extra);
 
+/*
+ * Running turns scale with the open Route64 lanes: `channels.perChannel`
+ * (default 5) per ACTIVE CHANNEL, so 4 lanes run 20 turns and the rest queue.
+ * Without channels, maxConcurrent applies.
+ */
+const perChannel = Number.isSafeInteger(config.channels?.perChannel) && config.channels.perChannel > 0 ? config.channels.perChannel : 5;
+const lanesOpen = () => Math.max(1, Number(channels?.target) || 1);
+function runLimit() { return channels ? lanesOpen() * perChannel : politeness.maxConcurrent; }
+
 const transport = createTransport({
   runtimeDir,
   executable: catalog.executable,
@@ -96,9 +106,9 @@ const transport = createTransport({
   // maxConcurrent limits running turns (the queue below). Conversations that
   // wait for a client tool keep their child, so the child cap is larger and a
   // new agent waits in the queue instead of getting 429 local_capacity.
-  maxJobs: Number.isSafeInteger(config.maxChildren) ? config.maxChildren : Math.max(64, 3 * (Number.isSafeInteger(config.maxConcurrent) ? config.maxConcurrent : 2)),
+  maxJobs: Number.isSafeInteger(config.maxChildren) ? config.maxChildren : () => Math.max(64, 3 * runLimit()),
   quietMs: Number.isSafeInteger(config.channels?.quietMs) ? config.channels.quietMs : 120000,
-  laneGate: channels ? createLaneGate({ breakerLanes: Number.isSafeInteger(config.channels?.breakerLanes) ? config.channels.breakerLanes : 3, breakerMs: Number.isSafeInteger(config.channels?.breakerMs) ? config.channels.breakerMs : 900000, log }) : null,
+  laneGate: channels ? createLaneGate({ perLane: perChannel, breakerLanes: Number.isSafeInteger(config.channels?.breakerLanes) ? config.channels.breakerLanes : 3, breakerMs: Number.isSafeInteger(config.channels?.breakerMs) ? config.channels.breakerMs : 900000, log }) : null,
   cooldownMs: config.politeness?.cooldownMs ?? 300000,
   cooldownFile: path.join(dataDir, 'cooldown.json'),
   channels,
@@ -115,17 +125,30 @@ const politeness = {
   maxQueueWaitMs: Number.isSafeInteger(config.maxQueueWaitMs) ? config.maxQueueWaitMs : 120000,
 };
 
-const queue = { waiting: [], active: 0, lastStart: 0, starts: [] };
+const queue = { waiting: [], active: 0, lastStart: 0, starts: [], memoryHold: false };
+const minFreeMem = (Number.isSafeInteger(config.minFreeMemMB) ? config.minFreeMemMB : 1500) * 1048576;
 
 function pump() {
-  while (queue.waiting.length && queue.active < politeness.maxConcurrent) {
+  // Start rate scales with the open lanes too: maxPerMinute and minGapMs are per lane.
+  const perMinute = channels ? politeness.maxPerMinute * lanesOpen() : politeness.maxPerMinute;
+  const minGap = channels ? Math.max(50, Math.round(politeness.minGapMs / lanesOpen())) : politeness.minGapMs;
+  while (queue.waiting.length && queue.active < runLimit()) {
+    // Each running turn is an OpenCode process (measured ~340 MB per turn on 2026-12-22).
+    // Below minFreeMemMB of free RAM no new turn starts until one finishes.
+    if (queue.active > 0 && os.freemem() < minFreeMem) {
+      if (!queue.memoryHold) log(`free memory below ${Math.round(minFreeMem / 1048576)} MB; new turns wait`);
+      queue.memoryHold = true;
+      setTimeout(pump, 1000).unref();
+      return;
+    }
+    queue.memoryHold = false;
     const now = Date.now();
     queue.starts = queue.starts.filter(at => now - at < 60000);
-    if (queue.starts.length >= politeness.maxPerMinute) {
+    if (queue.starts.length >= perMinute) {
       setTimeout(pump, Math.max(100, 60050 - (now - queue.starts[0]))).unref();
       return;
     }
-    const gap = queue.lastStart + politeness.minGapMs - now;
+    const gap = queue.lastStart + minGap - now;
     if (gap > 0) { setTimeout(pump, gap + 10).unref(); return; }
     const entry = queue.waiting.shift();
     clearTimeout(entry.timer);
@@ -355,9 +378,9 @@ const server = http.createServer(async (req, res) => {
         catalog: { ok: state.catalog.ok, reason: state.catalog.reason, ageMs: Date.now() - state.catalog.at, discovered: state.catalog.discovered, executable: state.executable, executableVersion: state.executableVersion, executableSource: state.executableSource },
         transport: state.transport,
         channels: state.channels,
-        queue: { active: queue.active, waiting: queue.waiting.length },
+        queue: { active: queue.active, waiting: queue.waiting.length, limit: runLimit(), perChannel: channels ? perChannel : null },
         timeouts: { hard_ms: config.timeoutMs ?? 0, idle_ms: config.idleTimeoutMs ?? 300000, heartbeat_ms: config.heartbeatMs ?? 15000, tool_wait_ms: config.toolWaitMs ?? 600000 },
-        politeness: { min_gap_ms: politeness.minGapMs, max_per_minute: politeness.maxPerMinute, max_concurrent: politeness.maxConcurrent, max_queue: politeness.maxQueue },
+        politeness: { min_gap_ms: politeness.minGapMs, max_per_minute: politeness.maxPerMinute, max_concurrent: runLimit(), per_channel: channels ? perChannel : null, max_queue: politeness.maxQueue },
         usage: telemetry.snapshot(),
         uptimeMs: Date.now() - startedAt,
       });
@@ -382,7 +405,7 @@ const server = http.createServer(async (req, res) => {
         },
         models: state.catalog.models,
         channels: state.channels,
-        queue: { active: queue.active, waiting: queue.waiting.length },
+        queue: { active: queue.active, waiting: queue.waiting.length, limit: runLimit(), perChannel: channels ? perChannel : null },
         transport: { active: state.transport.active, waitingForTools: state.transport.waitingForTools, cooldownMs: state.transport.cooldownMs, cooldowns: state.blocked },
         timeouts: { hard_ms: config.timeoutMs ?? 0, idle_ms: config.idleTimeoutMs ?? 300000, heartbeat_ms: config.heartbeatMs ?? 15000 },
         ...telemetry.snapshot(),
@@ -419,8 +442,9 @@ const server = http.createServer(async (req, res) => {
       if (!Number.isSafeInteger(wanted) || wanted < 1) throw failure(400, 'invalid_request', 'active must be a whole number from 1.');
       const active = channels.setTarget(wanted);
       saveSettings({ activeChannels: active });
-      log(`active channels set to ${active}`);
-      return reply(res, 200, { ok: true, active, open: channels.active.slice(), maxActive: channels.maxActive });
+      log(`active channels set to ${active}; up to ${runLimit()} turns run at once`);
+      pump();
+      return reply(res, 200, { ok: true, active, open: channels.active.slice(), maxActive: channels.maxActive, running: runLimit(), perChannel });
     }
 
     if (req.method === 'POST' && url.pathname === '/admin/lane-reset') {

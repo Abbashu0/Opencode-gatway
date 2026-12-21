@@ -1074,7 +1074,7 @@ function createTransport(options) {
         { retryAfter: Math.ceil(wait / 1000) });
     }
     const running = jobs.size;
-    if (running >= maxJobs) throw failure(429, 'local_capacity', 'The OpenCode transport is busy; try again shortly.');
+    if (running >= (typeof maxJobs === 'function' ? maxJobs() : maxJobs)) throw failure(429, 'local_capacity', 'The OpenCode transport is busy; try again shortly.');
 
     const job = newJob(request, res, requestId);
     const waiting = waitFor(job);

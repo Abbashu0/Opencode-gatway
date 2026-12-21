@@ -19,13 +19,20 @@
  *     turns get a typed 429 channels_cooling with Retry-After.
  *   - A lane that served and is later exhausted is normal use and does not
  *     count. A manual rotation never counts.
+ *   - A new conversation goes to the least loaded proven lane that has fewer
+ *     than `perLane` conversations. When every proven lane is full and another
+ *     lane is still proving itself, it waits for that lane instead of piling
+ *     onto the first lane that answered; otherwise it overflows to the least
+ *     loaded lane, so continuations can never be starved.
  */
 const failure = (status, type, message, extra) => Object.assign(new Error(message), { status, type }, extra);
 const label = id => 'CH-' + String(id + 1).padStart(3, '0');
 
-function createLaneGate({ breakerLanes = 3, breakerMs = 15 * 60000, canaryMs = 90000, log = () => {}, now = Date.now, pollMs = 1000 } = {}) {
+function createLaneGate({ breakerLanes = 3, breakerMs = 15 * 60000, canaryMs = 90000, perLane = 5, log = () => {}, now = Date.now, pollMs = 1000 } = {}) {
   const lanes = new Map();   // lane id -> { proven, canary, canaryAt }
   const waiting = new Map(); // job token -> wake()
+  const chosen = new Map();  // job token -> lane picked but not yet counted by the channel manager
+  const refsOf = lane => { let n = lane.refs || 0; for (const id of chosen.values()) if (id === lane.id) n++; return n; };
   let failed = 0;            // consecutive lanes refused before serving
   let coolingUntil = 0;
 
@@ -47,7 +54,12 @@ function createLaneGate({ breakerLanes = 3, breakerMs = 15 * 60000, canaryMs = 9
       }
     }
     const open = list.filter(lane => lanes.get(lane.id)?.proven);
-    if (open.length) return open.reduce((a, b) => (b.refs < a.refs ? b : a)).id;
+    const least = arr => arr.reduce((a, b) => (refsOf(b) < refsOf(a) ? b : a)).id;
+    const roomy = open.filter(lane => refsOf(lane) < perLane);
+    if (roomy.length) return least(roomy);
+    const proving = !cooling() && list.some(lane => { const s = lanes.get(lane.id); return s && !s.proven && s.canary !== null && now() - s.canaryAt <= canaryMs; });
+    if (open.length && !proving) return least(open);
+    if (open.length) return null;
     if (cooling()) {
       const seconds = Math.ceil((coolingUntil - now()) / 1000);
       throw failure(429, 'channels_cooling', `${breakerLanes} fresh channels in a row were refused before serving a turn; new channels are paused for about ${Math.ceil(seconds / 60)} min so no more are burned.`, { retryAfter: seconds });
@@ -60,7 +72,7 @@ function createLaneGate({ breakerLanes = 3, breakerMs = 15 * 60000, canaryMs = 9
       for (;;) {
         if (job.closed) throw failure(499, 'client_disconnected', 'The conversation closed while waiting for a channel.');
         const id = choose(job, load);
-        if (id !== null) return id;
+        if (id !== null) { chosen.set(job.token, id); return id; }
         await new Promise(resolve => {
           const timer = setTimeout(resolve, pollMs);
           timer.unref?.();
@@ -97,7 +109,8 @@ function createLaneGate({ breakerLanes = 3, breakerMs = 15 * 60000, canaryMs = 9
     wake();
   }
 
-  function done(job) { for (const s of lanes.values()) if (s.canary === job.token) s.canary = null; wake(); }
+  function bound(job) { if (job) chosen.delete(job.token); }
+  function done(job) { chosen.delete(job.token); for (const s of lanes.values()) if (s.canary === job.token) s.canary = null; wake(); }
   function reset() { coolingUntil = 0; failed = 0; wake(); }
   function status(active = null) {
     const coolingMs = Math.max(0, coolingUntil - now());
@@ -107,7 +120,7 @@ function createLaneGate({ breakerLanes = 3, breakerMs = 15 * 60000, canaryMs = 9
     return { state: coolingMs ? 'cooling' : proven ? 'open' : 'probing', proven, probing, coolingMs, waiting: waiting.size, failedLanes: failed, breakerLanes };
   }
 
-  return { enter, output, limited, done, reset, status, wake };
+  return { enter, output, limited, bound, done, reset, status, wake };
 }
 
 module.exports = { createLaneGate };

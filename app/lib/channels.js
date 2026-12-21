@@ -127,7 +127,7 @@ class ChannelManager{
   * its lane); a lease on a limited lane moves to another open lane. The turn
   * is counted on the lane it runs on.
   */
- async rebind(lease,job=null){await this.ensure();if(lease&&!this.isLimited(lease.id)){this.recordCall(lease.id);return lease}const id=await this.pick(job);if(lease)lease.move(id);else lease=await this.lease(id);this.recordCall(lease.id);return lease}
+ async rebind(lease,job=null){await this.ensure();if(lease&&!this.isLimited(lease.id)){this.recordCall(lease.id);return lease}const id=await this.pick(job);try{if(lease)lease.move(id);else lease=await this.lease(id)}finally{this.gate?.bound?.(job)}this.recordCall(lease.id);return lease}
  markLimited(id,retryAfter,reason='provider_limit',retryEstimated=false){const x=this.states[id]||(this.states[id]={});const sec=Number(retryAfter);x.blockedUntil=Date.now()+(Number.isFinite(sec)&&sec>0?Math.min(sec,7*86400)*1000:300000);x.reason=reason;x.retryEstimated=!!retryEstimated;this.save();this.fill();this.gate?.wake?.()}
  async stopTunnel(){const c=this.tunnel;this.tunnel=null;for(const l of this.leases)l.dropSockets();if(!c)return;await new Promise(resolve=>{if(c.child.exitCode!==null&&c.child.exitCode!==undefined)return resolve();const timer=setTimeout(resolve,5000);c.child.once('exit',()=>{clearTimeout(timer);resolve()});try{c.child.stdin.end('stop')}catch{clearTimeout(timer);resolve()}});if(c.child.exitCode===null){this.issue='Tunnel worker did not stop cleanly';this.log(this.issue);}}
  async close(){this.closed=true;if(this.starting)try{await this.starting}catch{}await this.stopTunnel();for(const l of [...this.leases])l.release()}

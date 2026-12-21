@@ -510,8 +510,14 @@ export function createDashboard(renderer, initial = {}, options = {}) {
       const jobsOf = id => (channels.rows || []).find(row => row.id === id)?.jobs || 0;
       const lead = '  ACTIVE CHANNELS  ', minus = '[ - ]', plus = '[ + ]', count = ' ' + String(target).padStart(2, ' ') + ' ';
       activeHits = { minus: lead.length, plus: lead.length + minus.length + count.length };
-      let lanesText = '   OPEN ';
-      for (const id of open) { const part = 'CH-' + String(id + 1).padStart(3, '0') + ' ·' + jobsOf(id) + '  '; if (lead.length + minus.length + count.length + plus.length + lanesText.length + part.length > width - 6) { lanesText += '…'; break; } lanesText += part; }
+      const q = state.queue || {};
+      // Narrow terminals keep the counter whole: drop detail that does not fit instead of cutting it.
+      const room = width - 6 - lead.length - minus.length - count.length - plus.length;
+      const runFull = Number.isFinite(q.limit) ? '   RUNNING ' + (q.active || 0) + '/' + q.limit + (q.perChannel ? ' · ' + q.perChannel + ' PER CH' : '') + (q.waiting ? ' · ' + q.waiting + ' QUEUED' : '') : '';
+      const runShort = Number.isFinite(q.limit) ? '   ' + (q.active || 0) + '/' + q.limit + (q.waiting ? ' +' + q.waiting : '') : '';
+      const runText = runFull.length + 18 <= room ? runFull : runShort;
+      let lanesText = runText + (runText.length + 18 <= room ? '   OPEN ' : '');
+      for (const id of (lanesText.endsWith('OPEN ') ? open : [])) { const part = 'CH-' + String(id + 1).padStart(3, '0') + ' ·' + jobsOf(id) + '  '; if (lead.length + minus.length + count.length + plus.length + lanesText.length + part.length > width - 6) { lanesText += '…'; break; } lanesText += part; }
       channelProgressText.content = styled([[P.muted, label + '  '], [P.cyan, '━'.repeat(filled)], [P.border, '─'.repeat(barWidth - filled)], [P.cyan, percent], [P.muted, suffix], [gateColor, gateText + '\n'],
         [P.muted, lead], [hovered === 'active:minus' ? P.cyanHover : P.cyan, minus], [P.text, count], [hovered === 'active:plus' ? P.cyanHover : P.cyan, plus], [P.muted, lanesText.trimEnd()]]);
     }
