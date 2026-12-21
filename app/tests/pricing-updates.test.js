@@ -13,7 +13,7 @@ test('live free aliases map to documented reference prices, not actual charges',
  };
  for(const [id,rates] of Object.entries(expected))assert.deepEqual(requestRates(id,1000,now),rates,id);
  assert.equal(referenceId('subq-savant-1.4-free'),'subq-savant-1.4');
- assert.equal(catalog.asOf,'2026-12-06');
+ assert.equal(catalog.asOf,'2026-12-09');
 });
 test('stealth and unverified models remain unpriced',()=>{
  for(const id of ['big-pickle','flint-40b-free','iceman-free','tidepool-alpha-free','seaglass-alpha-free','tinsel-alpha-free'])assert.equal(requestCostNano(id,{prompt:100,completion:10,cached:0},now),null,id);
