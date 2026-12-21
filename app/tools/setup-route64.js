@@ -178,12 +178,14 @@ function mergeSettings(patch) {
 }
 
 async function verify(owner, verifyDir) {
-  const { ChannelManager } = require('../lib/channels');
+  const { ChannelManager, isLanesBuild } = require('../lib/channels');
   const config = require('../config.json');
   if (!fs.existsSync(path.join(verifyDir, binaryName))) throw new Error('wireproxy is missing next to the template');
+  if (!isLanesBuild(path.join(verifyDir, binaryName))) throw new Error('wireproxy is not the multi-lane build (1.1.3+lanes.1); use the one in app/tools');
   const log = line => process.env.SETUP_VERBOSE === '1' && console.log('  ' + line);
   const manager = new ChannelManager({
     dir: verifyDir,
+    checkBinary: false,
     total: config.channels?.total || 256,
     baseIndex: config.channels?.baseIndex ?? 1,
     log,

@@ -28,7 +28,7 @@ jobs:
           case "$(uname -m)" in arm64) arch=arm64;; x86_64) arch=amd64;; esac
           bin=app/tools/wireproxy-lanes-darwin-$arch
           test -x "$bin"
-          expected=$(grep "$arch) arch=$arch; checksum=" setup-route64.command | sed -E 's/.*checksum=([0-9a-f]{64}).*/\1/')
+          expected=$(grep "arch=$arch; checksum=" setup-route64.command | sed -E 's/.*checksum=([0-9a-f]{64}).*/\1/')
           echo "$expected  $bin" | shasum -a 256 -c -
           "$bin" --version | tee /dev/stderr | grep -q '1.1.3+lanes.1'
       - name: Check launchers and executable permissions

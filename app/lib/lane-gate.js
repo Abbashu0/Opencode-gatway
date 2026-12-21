@@ -75,7 +75,6 @@ function createLaneGate({ breakerLanes = 3, breakerMs = 15 * 60000, canaryMs = 9
         if (id !== null) { chosen.set(job.token, id); return id; }
         await new Promise(resolve => {
           const timer = setTimeout(resolve, pollMs);
-          timer.unref?.();
           waiting.set(job.token, () => { clearTimeout(timer); resolve(); });
         });
       }
