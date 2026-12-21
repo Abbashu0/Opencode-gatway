@@ -77,7 +77,7 @@ export function createDashboard(renderer, initial = {}, options = {}) {
   let feedback = '', feedbackColor = P.green, feedbackUntil = 0;
   let rowIds = [], hovered = '', page = 'today', historyView = 'days', selectedDay = null;
   let historyOffset = 0, historyRows = [], historyCapacity = 1, heatCells = [];
-  let logsOffset = 0, logsCapacity = 1, channelsOffset = 0, channelsCapacity = 1, channelsFilter='all', resetUntil = 0, resetBusy = false, powerBusy = false, powerAt = -1;
+  let logsOffset = 0, logsCapacity = 1, channelsOffset = 0, channelsCapacity = 1, channelsFilter='all', activeBusy = false, activeHits = null, resetUntil = 0, resetBusy = false, powerBusy = false, powerAt = -1;
 
   const copy = options.copy || (() => Promise.resolve('failed'));
   const resetClock = options.resetClock || Date.now;
@@ -101,8 +101,8 @@ export function createDashboard(renderer, initial = {}, options = {}) {
   connection.add(urlText);
   connection.add(keyText);
 
-  const channelProgress = panel(renderer, 'channel-progress', '  CHANNELS / DAILY LIMITS  ', { height: 3, flexShrink: 0 });
-  const channelProgressText = text(renderer, 'channel-progress-text');
+  const channelProgress = panel(renderer, 'channel-progress', '  CHANNELS / DAILY LIMITS  ', { height: 4, flexShrink: 0 });
+  const channelProgressText = text(renderer, 'channel-progress-text', { height: 2 });
   channelProgress.add(channelProgressText);
 
   const models = panel(renderer, 'models', '  MODEL CATALOG  ', { height: 8, flexGrow: 0, flexShrink: 0, minHeight: 4 });
@@ -164,9 +164,25 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     [P.cyan, 'C'], [P.muted, ' channels  '],
     [P.cyan, 'WHEEL'], [P.muted, ' scroll  '],
     ...(width >= 78 ? [[P.cyan, 'N/P'], [P.muted, ' page  '], [P.cyan, 'TAB'], [P.muted, ' filter  ']] : []),
+    ...(width >= 96 ? [[P.cyan, '[ ]'], [P.muted, ' channels  ']] : []),
     [P.cyan, 'X'], [P.muted, ' reset TPS+TTFT  '],
     [P.cyan, 'Q'], [P.muted, ' close'],
   ];
+
+  /* Number of Route64 lanes open at once (1..50). The gateway saves it in data/settings.json. */
+  async function setActive(next) {
+    const c = state.channels;
+    if (activeBusy || !c?.enabled || typeof options.setActiveChannels !== 'function') return;
+    const max = Number(c.maxActive) || 50;
+    const wanted = Math.max(1, Math.min(max, next));
+    if (wanted === c.target) return;
+    activeBusy = true;
+    state = { ...state, channels: { ...c, target: wanted } };
+    update();
+    try { state = await options.setActiveChannels(wanted); feedback = 'Active channels: ' + wanted; feedbackColor = P.green; }
+    catch (error) { feedback = error?.message || 'Could not change active channels'; feedbackColor = P.red; }
+    finally { activeBusy = false; feedbackUntil = Date.now() + 3000; update(); }
+  }
 
   async function togglePower() {
     if(powerBusy || typeof options.togglePower !== 'function') return;
@@ -443,8 +459,14 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     const pausedNow = pausedCount();
     const waiting = state.transport?.waitingForTools || 0;
     const queued = state.queue?.waiting || 0;
-    const status = active.length
-      ? spinner + ' ' + active[0].model + ' / ' + active[0].phase
+    const current = active.find(item => item.phase !== 'queued') || active[0];
+    const age = current && Number.isFinite(current.startedAt) ? Math.max(0, Math.floor((Date.now() - current.startedAt) / 1000)) : null;
+    const activeStatus = current ? spinner + ' ' + current.model + ' / ' + current.phase
+      + (age === null ? '' : ' ' + age + 's') + (queued ? ' · ' + queued + ' queued' : '') : '';
+    const shortStatus = current ? spinner + ' ' + current.phase + (age === null ? '' : ' ' + age + 's')
+      + (queued ? ' · ' + queued + ' queued' : '') : '';
+    const status = current
+      ? activeStatus
       : ready ? '\u25cf Connected / idle'
         + (queued ? '  \u00b7  ' + queued + ' queued' : '')
         + (pausedNow ? '  \u00b7  ' + pausedNow + ' paused' : '')
@@ -453,12 +475,14 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     const narrow = width < 96;
     const resultLine = [[P.muted, '  ' + (state.requests || 0) + (narrow ? ' req' : ' requests') + '  |  ' + (state.completed || 0) + ' ok  |  '
       + (state.failed || 0) + (narrow ? ' err' : ' errors') + (state.unreported ? '  \u00b7  ' + state.unreported + (narrow ? ' no usage' : ' without usage') : '')]];
+    const statusWidth = Math.max(10, max - lengthOf(resultLine) - 2);
+    const visibleStatus = current && status.length > statusWidth ? shortStatus : status;
     summaryText.content = styled([
       ...paired([[P.muted, '  TOTAL TOKENS TODAY   '], [P.cyan, bold(total)], [P.muted, '   /   ' + (state.day || 'UTC day') + ' UTC']],
         [[P.muted, narrow ? 'EST.USD  ' : 'EST. USD  '], [empty ? P.muted : P.amber, formatCost(estimateCost)]], max), [P.muted, '\n'],
       ...tokensLine, [P.muted, '\n'],
       ...cacheLine, [P.muted, '\n'],
-      ...paired(resultLine, [[ready ? P.text : P.amber, clip(status + (state.persistenceError ? '   \u00b7   STORAGE: ' + state.persistenceError : ''), Math.max(10, Math.floor(max * 0.45)))]], max), [P.muted, ''],
+      ...paired(resultLine, [[ready ? P.text : P.amber, clip(visibleStatus + (state.persistenceError ? '   \u00b7   STORAGE: ' + state.persistenceError : ''), statusWidth)]], max), [P.muted, ''],
     ]);
     urlText.content = styled([[P.muted, '  BASE URL  '], [P.cyan, baseUrl(), hovered === 'url']]);
     keyText.content = styled([[P.muted, '  API KEY   '], [P.amber, String(state.localKey || 'unavailable'), hovered === 'key']]);
@@ -475,20 +499,32 @@ export function createDashboard(renderer, initial = {}, options = {}) {
       const percent = `  ${pct.toFixed(pct === 0 || pct === 100 ? 0 : 1)}%`;
       const timer = `  UTC RESET ${utcCountdown()}`;
       const suffix = width >= 120 ? available+timer : timer;
-      const barWidth = Math.max(5, Math.min(40, width - 8 - label.length - percent.length - suffix.length));
+      // Lane admission: a fresh lane admits one canary turn; COOLING pauses rotation.
+      const g = channels.gate;
+      const gateText = !g ? '' : g.state === 'cooling' ? '  COOLING ' + units(g.coolingMs) : g.state === 'probing' ? '  LANE PROBING' + (g.waiting ? ' \u00b7 ' + g.waiting + ' waiting' : '') : '  LANE OPEN';
+      const gateColor = !g ? P.muted : g.state === 'cooling' ? P.amber : g.state === 'probing' ? P.cyan : P.green;
+      const barWidth = Math.max(5, Math.min(40, width - 8 - label.length - percent.length - suffix.length - gateText.length));
       const filled = limited ? Math.max(1, Math.round(barWidth * limited / totalChannels)) : 0;
-      channelProgressText.content = styled([[P.muted, label + '  '], [P.cyan, '━'.repeat(filled)], [P.border, '─'.repeat(barWidth - filled)], [P.cyan, percent], [P.muted, suffix]]);
+      // Second row: how many lanes are open at once, with [-] / [+], and each open lane's running turns.
+      const target = Number(channels.target) || 1, open = Array.isArray(channels.active) ? channels.active : [];
+      const jobsOf = id => (channels.rows || []).find(row => row.id === id)?.jobs || 0;
+      const lead = '  ACTIVE CHANNELS  ', minus = '[ - ]', plus = '[ + ]', count = ' ' + String(target).padStart(2, ' ') + ' ';
+      activeHits = { minus: lead.length, plus: lead.length + minus.length + count.length };
+      let lanesText = '   OPEN ';
+      for (const id of open) { const part = 'CH-' + String(id + 1).padStart(3, '0') + ' ·' + jobsOf(id) + '  '; if (lead.length + minus.length + count.length + plus.length + lanesText.length + part.length > width - 6) { lanesText += '…'; break; } lanesText += part; }
+      channelProgressText.content = styled([[P.muted, label + '  '], [P.cyan, '━'.repeat(filled)], [P.border, '─'.repeat(barWidth - filled)], [P.cyan, percent], [P.muted, suffix], [gateColor, gateText + '\n'],
+        [P.muted, lead], [hovered === 'active:minus' ? P.cyanHover : P.cyan, minus], [P.text, count], [hovered === 'active:plus' ? P.cyanHover : P.cyan, plus], [P.muted, lanesText.trimEnd()]]);
     }
 
     const all = state.models || [];
     const blocked = paused();
     const visible = filter === 'all' ? all : filter === 'free' ? all.filter(model => model.free) : all.filter(model => blocked[model.id]);
     const freeCount = all.filter(model => model.free).length;
-    const reservedLogRows = Math.max(1, Math.min(5, height - 25));
-    capacity = Math.max(1, Math.floor((height - 20 - reservedLogRows) / 2));
+    const reservedLogRows = Math.max(1, Math.min(5, height - 26));
+    capacity = Math.max(1, Math.floor((height - 21 - reservedLogRows) / 2));
     offset = Math.max(0, Math.min(offset, Math.max(0, visible.length - capacity)));
     const displayed = Math.min(capacity, Math.max(0, visible.length - offset));
-    const logRows = Math.max(1, height - 20 - displayed * 2);
+    const logRows = Math.max(1, height - 21 - displayed * 2);
     activity.height = logRows + 1;
     models.height = 4 + Math.max(1, displayed * 2);
     // When the live catalogue cannot be read, these rows are only the models
@@ -613,6 +649,20 @@ export function createDashboard(renderer, initial = {}, options = {}) {
     }
   };
   channelPanel.onMouseScroll = event => {const direction=event.scroll?.direction;if(direction==='down'||direction==='up'){channelsOffset+=(direction==='down'?1:-1)*Math.max(1,Math.min(5,Number(event.scroll?.delta)||1));event.preventDefault();event.stopPropagation();update();}};
+  const activeHitAt = event => {
+    if (!activeHits || event.y - channelProgressText.y !== 1) return '';
+    const x = event.x - channelProgressText.x;
+    return x >= activeHits.minus && x < activeHits.minus + 5 ? 'active:minus' : x >= activeHits.plus && x < activeHits.plus + 5 ? 'active:plus' : '';
+  };
+  channelProgressText.onMouseDown = event => {
+    if (event.button !== 0) return;
+    const hit = activeHitAt(event);
+    if (!hit) return;
+    event.preventDefault();
+    void setActive((Number(state.channels?.target) || 1) + (hit === 'active:plus' ? 1 : -1));
+  };
+  channelProgressText.onMouseMove = event => setHover(activeHitAt(event));
+  channelProgressText.onMouseOut = () => { if (hovered.startsWith('active:')) setHover(''); };
   urlText.onMouseOver = () => setHover('url');
   urlText.onMouseOut = () => { if (hovered === 'url') setHover(''); };
   keyText.onMouseOver = () => setHover('key');
@@ -679,6 +729,9 @@ export function createDashboard(renderer, initial = {}, options = {}) {
       return;
     }
     if (name === 'x') { if (!key.repeated && key.eventType !== 'repeat') void resetSpeeds(); return; }
+    const seq = String(key.sequence || key.name || '');
+    if (seq === '[' || seq === '-') { void setActive((Number(state.channels?.target) || 1) - 1); return; }
+    if (seq === ']' || seq === '+' || seq === '=') { void setActive((Number(state.channels?.target) || 1) + 1); return; }
     if (name === 'u') void copyValue(baseUrl(), 'BASE URL');
     else if (name === 'k') void copyValue(state.localKey, 'API KEY');
     else if (name === 'tab') { filter = filter === 'all' ? 'free' : filter === 'free' ? 'paused' : 'all'; offset = 0; hovered = ''; }

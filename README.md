@@ -35,6 +35,17 @@ unpriced. Past saved estimates are not retroactively recalculated.
 
 The full ordered procedure, including creating the tunnel, is in [agent-setup.md](agent-setup.md) — written so a coding agent can drive it while you only sign in.
 
+### Several channels at once, admission and restarts
+
+- **One tunnel, many lanes.** Route64 routes the whole `/56` to your one WireGuard identity. The bundled `wireproxy.exe` (1.1.3+lanes.1, see `app/tools/wireproxy-lanes/README.md`) opens one tunnel that holds one address in each `/64`, and dials every connection from the lane it is asked for. Nothing in Route64 or the WireGuard file changes.
+- **ACTIVE CHANNELS (1-50, default 1).** TODAY shows `ACTIVE CHANNELS [ - ] n [ + ]` and the open lanes with their running turns (`CH-002 ·3`). Click the buttons or press `[` / `]`. The number is saved as `activeChannels` in `app/data/settings.json`; `POST /admin/channels/active {"active":n}` does the same. Raise it before running many agents at once.
+- Each conversation stays on its lane for its whole life, tool continuations included, and new conversations go to the least loaded open lane. A limited lane leaves the open set and the next unlimited lane replaces it; the tunnel is not restarted, so turns on other lanes are never cut. A conversation on a limited lane moves to another lane on its next turn.
+- **Admission.** A lane that has not served output yet admits one turn first. When that turn produces output the lane takes any number of turns. A first turn with no output after 90 s stops blocking the lane. If three fresh lanes in a row are refused before serving anything, new lanes are not probed for 15 minutes; lanes that already served keep working, and when none is left turns get 429 `channels_cooling` with Retry-After. `POST /admin/lane-reset` clears the pause. The channel row shows LANE OPEN, LANE PROBING or COOLING.
+- **Queue.** Up to `maxConcurrent` (20) turns run at once over all lanes; the rest wait in the queue (`maxQueue` 200, `maxQueueWaitMs` 0 = wait while the client stays connected) instead of failing. Conversations waiting for a client tool do not hold a running slot.
+- **Restarts.** `start.js` runs `supervisor.js`, which restarts `server.js` after an unexpected exit (1 s doubling to 30 s, at most 8 quick failures) and logs the exit code in `app/data/adapter.log`. A stop from `stop.cmd` or the power button is never undone.
+
+Verified 2026-12-22 on the owner's tunnel: five lanes fetched `api6.ipify.org` in parallel and each answered from its own `/64`; with 3 active channels, 9 parallel real `deepseek-v4.1-flash-free` requests all returned 200 across CH-001..003, and a tool call plus continuation completed.
+
 ## Updates
 
 Finish active work, run `stop.cmd`, then `update.cmd`. It refuses local tracked changes and does a fast-forward-only pull; `app/data/` is preserved. The next start re-checks dependencies.
@@ -42,6 +53,13 @@ Finish active work, run `stop.cmd`, then `update.cmd`. It refuses local tracked 
 ## Compatibility
 
 Chat Completions, native tool calls, streaming and image input on models marked as supporting it. DeepSeek V4.1 Flash was verified with image input and screenshot tool results; other vision declarations are catalogue metadata. `/v1/responses`, audio and video are not supported. Free-model limits and provider behaviour can change.
+
+The dashboard shows the current request as queued, connecting, or streaming,
+with elapsed seconds since the request entered the gateway and the number of
+requests waiting in its queue. Streaming starts only when a text, reasoning or
+tool-call delta reaches the client; a model can be working while connecting.
+Reasoning is shown only if OpenCode supplies reasoning text. CLI-only final
+reasoning is forwarded when available, but may arrive only at the end.
 
 The declared context/output limits and text/image capability for Seaglass Alpha,
 Tidepool Alpha, SubQ Savant 1.4 and Tinsel Alpha reflect OpenCode's published

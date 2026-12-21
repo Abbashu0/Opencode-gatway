@@ -201,8 +201,9 @@ async function verify(owner) {
      * IPv6 for the destination (AAAA over DoH, CONNECT by literal), so the
      * machine itself does not need an IPv6 address for this check.
      */
-    const proxy = manager.current?.proxyPort;
-    if (!proxy) throw new Error('the tunnel proxy port is unavailable');
+    // A lease gives the first lane's own loopback proxy (one tunnel, one source /64 per lane).
+    const lease = await manager.acquire({ record: false });
+    const proxy = lease.proxy;
     // Compare the first three hextets: the channel address may differ in the
     // fourth hextet's low byte, but it must stay inside the owner's prefix.
     const prefix = owner.parts.slice(0, 3).join(':').toLowerCase();
@@ -215,7 +216,7 @@ async function verify(owner) {
      */
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        answer = (await curl(['-s', '--max-time', '20', '-x', 'http://127.0.0.1:' + proxy, 'https://api64.ipify.org'])).trim();
+        answer = (await curl(['-s', '--max-time', '20', '-x', proxy, 'https://api64.ipify.org'])).trim();
         break;
       } catch (error) {
         if (error.code === 'ENOENT') return { state, prefix, egress: 'skipped (curl not found)' };

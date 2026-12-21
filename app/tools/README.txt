@@ -1,9 +1,10 @@
-wireproxy.exe 1.1.3
-===================
+wireproxy.exe 1.1.3+lanes.1
+===========================
 
 Bundled so a fresh clone can open a tunnel without a build step. The channel
-manager starts it once per channel with a generated loopback configuration; it
-is not a system-wide proxy and no Windows route or proxy setting is changed.
+manager starts one tunnel that carries every lane address; it is not a
+system-wide proxy and no Windows route or proxy setting is changed. The
+multi-lane change and rebuild steps are in wireproxy-lanes/README.md.
 
 Upstream: https://github.com/pufferffish/wireproxy (ISC licence)
 

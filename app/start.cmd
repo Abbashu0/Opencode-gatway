@@ -62,7 +62,7 @@ rem Keep the background starter from writing over the live terminal dashboard.
 if not exist "%~dp0data" mkdir "%~dp0data"
 start "" /b "%NODE_BIN%" "%~dp0start.js" --background >>"%~dp0data\startup.log" 2>&1
 if "%TUI%"=="0" goto plain
-"%BUN_BIN%" "%~dp0monitor-opentui.mjs"
+"%BUN_BIN%" "%~dp0monitor-opentui.mjs" --start
 if errorlevel 1 goto tui_failed
 exit /b 0
 

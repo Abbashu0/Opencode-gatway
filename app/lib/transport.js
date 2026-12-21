@@ -24,6 +24,7 @@ const MODEL_ID = /^[A-Za-z0-9_.:/-]{1,160}$/;
 const VARIANTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const TOOL_PUBLISH_DELAY_MS = 120;
 
+const { createLaneGate } = require('./lane-gate');
 const failure = (status, type, message, extra) => Object.assign(new Error(message), { status, type }, extra);
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 
@@ -285,10 +286,17 @@ function createTransport(options) {
     channels = null,
     channelRetries = 0,
     quotaProbe = null,
+    historyDebug = null,
+    laneGate = null,
+    quietMs = 120000,
   } = options;
 
   const jobs = new Map();
   const calls = new Map();
+  // Route64 lanes: a lane that has not served yet admits one canary turn first
+  // (lib/lane-gate.js). The channel manager asks the gate when it picks a lane.
+  const gate = channels ? (laneGate || createLaneGate({ log })) : null;
+  if (gate) channels.gate = gate;
   /*
    * A lane switch is safe only when no model request is still streaming: jobs
    * waiting for a tool result are idle, and a job that just released its lease
@@ -297,7 +305,7 @@ function createTransport(options) {
    * request goes out on the new /64, so other conversations resume without
    * being replayed.
    */
-  function waitForQuiet(timeoutMs = 30000) {
+  function waitForQuiet(timeoutMs = quietMs) {
     const deadline = Date.now() + timeoutMs;
     return new Promise(resolve => {
       const check = () => {
@@ -378,6 +386,11 @@ function createTransport(options) {
     res.writeHead(404); res.end();
   });
 
+  ipc.on('clientError', (_error, socket) => {
+    socket.on('error', () => socket.destroy());
+    socket.destroy();
+  });
+
   const ready = new Promise((resolve, reject) => {
     ipc.once('error', reject);
     ipc.listen(0, '127.0.0.1', () => { port = ipc.address().port; ipc.unref(); resolve(); });
@@ -428,6 +441,7 @@ function createTransport(options) {
     if (kind === 'text') job.text += text; else job.reasoning += text;
     if(job.text.length+job.reasoning.length>4*1024*1024){failJob(job,failure(502,'stream_buffer_overflow','The model output exceeded the bounded buffer.'));return;}
     if (kind === 'text') job.deltas++;
+    gate?.output(job);
     if (!job.request || !job.request.stream) return;
     if (!ensureStream(job)) return;
     chunk(job, job.request, kind === 'text' ? { content: text } : { reasoning_content: text });
@@ -465,11 +479,15 @@ function createTransport(options) {
       request.resolve({ status: result.error.status || 502, ok: false, usage: result.usage || null, errorType: result.error.type });
       return;
     }
+    gate?.output(job);
     const usage = openAiUsage(result.usage);
     if(job.channelId != null) channels?.recordUsage?.(job.channelId, usage?.total ?? null);
     if (request.stream) {
       ensureStream(job, request);
       const text = result.text || '';
+      // Some CLI versions report reasoning only in their final JSON output,
+      // without plugin deltas. Preserve it once rather than silently dropping it.
+      if (!job.reasoning && result.reasoning) chunk(job, request, { reasoning_content: result.reasoning });
       if (!job.deltas && text) chunk(job, request, { content: text });
       else if (job.deltas && text && !job.text) chunk(job, request, { content: text });
       chunk(job, request, {}, result.finishReason || 'stop');
@@ -498,6 +516,7 @@ function createTransport(options) {
     if (job.closed || !job.request) return;
     const fresh = [...job.pending.values()].filter(call => !call.announced);
     if (!fresh.length) return;
+    gate?.output(job);
     for (const call of fresh) call.announced = true;
     const callsOut = fresh.map(call => ({ id: call.id, name: call.name, arguments: JSON.stringify(call.input ?? {}) }));
     const request = job.request;
@@ -597,6 +616,7 @@ function createTransport(options) {
   function cleanup(job) {
     if (job.closed) return;
     job.closed = true;
+    gate?.done(job);
     clearTimeout(job.idle);
     clearTimeout(job.publishTimer);
     stopHeartbeat(job);
@@ -792,7 +812,7 @@ function createTransport(options) {
    * still works through acquire().
    */
   async function bindChannel(job){
-    const lease = channels.rebind ? await channels.rebind(job.channelLease) : await channels.acquire();
+    const lease = channels.rebind ? await channels.rebind(job.channelLease, job) : await channels.acquire();
     if(!channels.rebind) channels.recordCall?.(lease.id);
     return lease;
   }
@@ -800,7 +820,7 @@ function createTransport(options) {
   async function spawnChild(job) {
     if(channels && job.providerID==='opencode'){
       try{job.channelLease=await bindChannel(job);job.channelId=job.channelLease.id;if(job.closed){job.channelLease.release();job.channelLease=null;return;}}
-      catch(e){failJob(job,failure(e.status||503,e.type||'channel_unavailable',e.message));return;}
+      catch(e){failJob(job,failure(e.status||503,e.type||'channel_unavailable',e.message,{retryAfter:e.retryAfter}));return;}
     }
     const modelRef = job.providerID + '/' + job.modelID + (job.variant ? '#' + job.variant : '');
     /*
@@ -880,7 +900,7 @@ function createTransport(options) {
           const check=known?'quota':(quotaProbe?await quotaProbe({job,proxy:job.channelLease.proxy}):await probeFreeLane(job,job.channelLease.proxy));
           if(job.closed)return;
           if(check==='quota'){
-            const previous=job.channelLease;channels.markLimited(previous.id,job.error.retryAfter,'provider_limit_confirmed_by_cli',job.error.retryAfterEstimated);
+            const previous=job.channelLease;channels.markLimited(previous.id,job.error.retryAfter,'provider_limit_confirmed_by_cli',job.error.retryAfterEstimated);gate?.limited(previous.id);
             if(job.channelAttempts<channelRetries){channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Confirmed channel limit; retrying safely before response');void spawnChild(job);return;}
             job.error=failure(429,'channels_retry_exhausted','Several channels reported limits. Retry later; the next request can use another available channel.',{retryAfter:job.error.retryAfter});
           }
@@ -989,6 +1009,15 @@ function createTransport(options) {
   async function complete(body, res, requestId) {
     await ready;
     const request = validate(body);
+    // OPENCODE_DEBUG_HISTORY: content-free shape of each request and its usage.
+    const traced = (job, routed, waiting) => {
+      if (!historyDebug) return waiting;
+      try { job.historyHead = historyDebug.request({ requestId, body, routed, previous: routed === 'continuation' ? job.historyHead : null }); } catch {}
+      return waiting.then(result => {
+        try { historyDebug.response({ requestId, model: request.model, stream: request.stream, includeUsage: request.includeUsage, result }); } catch {}
+        return result;
+      });
+    };
 
     const toolResults = request.messages.filter(message => message.role === 'tool' && calls.has(message.tool_call_id));
     if (toolResults.length) {
@@ -1011,7 +1040,7 @@ function createTransport(options) {
       const nextRequest = { res, stream: request.stream, includeUsage: request.includeUsage, tools: request.tools, aliases: request.aliases, messages: request.messages, system: request.system, options: request.options };
       if(channels && job.providerID==='opencode'){
         try{job.channelLease=await bindChannel(job);job.channelId=job.channelLease.id;}
-        catch(e){throw failure(e.status||503,e.type||'channel_unavailable',e.message);}
+        catch(e){throw failure(e.status||503,e.type||'channel_unavailable',e.message,{retryAfter:e.retryAfter});}
       }
       job.request = nextRequest;
       job.lastRequest = nextRequest;
@@ -1035,7 +1064,7 @@ function createTransport(options) {
         }
       }
       touch(job, idleMs);
-      return waiting;
+      return traced(job, 'continuation', waiting);
     }
 
     const wait = channels && request.providerID==='opencode' ? 0 : remaining(request.model);
@@ -1051,7 +1080,7 @@ function createTransport(options) {
     const waiting = waitFor(job);
     touch(job, idleMs);
     void spawnChild(job);
-    return waiting;
+    return traced(job, 'new_job', waiting);
   }
 
   function close() {
@@ -1077,6 +1106,7 @@ function createTransport(options) {
       active: running,
       jobs: jobs.size,
       waitingForTools: jobs.size - running,
+      lane: gate ? gate.status(channels.active) : null,
       cooldownMs,
       cooldowns: paused,
       executable,
@@ -1091,7 +1121,7 @@ function createTransport(options) {
     return status().cooldowns;
   }
 
-  return { complete, close, status, validate, clearCooldown, remaining };
+  return { complete, close, status, validate, clearCooldown, remaining, laneGate: gate };
 }
 
 module.exports = { createTransport, validate, describeWait, containsImages };

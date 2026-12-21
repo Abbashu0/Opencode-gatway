@@ -225,6 +225,27 @@ test('a streamed turn is real SSE with deltas, a finish reason and [DONE]', asyn
   }
 });
 
+test('CLI-only reasoning is included once in the streamed response', async () => {
+  const transport = createTransport({
+    ...config,
+    spawnImpl: (_exe, _args, options) => fakeChild(async child => {
+      const headers = { authorization: 'Bearer ' + options.env.OC_ADAPTER_TOKEN };
+      await fetch(options.env.OC_ADAPTER_BRIDGE + '/config', { headers });
+      child.stdout.write(JSON.stringify({ type:'reasoning', part:{ text:'thinking' } }) + '\n');
+      child.stdout.write(JSON.stringify({ type:'text', part:{ text:'answer' } }) + '\n');
+      child.stdout.write(JSON.stringify({ type:'step_finish', part:{ reason:'stop' } }) + '\n');
+      child.stdout.end(); child.emit('exit', 0);
+    }),
+  });
+  const h = await harness(transport);
+  try {
+    const response = await post(h.base, {model:'x-free',stream:true,messages:[{role:'user',content:'hi'}]});
+    const parsed = frames(await response.text());
+    assert.equal(parsed.filter(x=>x?.choices?.[0]?.delta?.reasoning_content).map(x=>x.choices[0].delta.reasoning_content).join(''), 'thinking');
+    assert.equal(parsed.filter(x=>x?.choices?.[0]?.delta?.content).map(x=>x.choices[0].delta.content).join(''), 'answer');
+  } finally { h.close(); }
+});
+
 test('a tool call is returned to the client and its result resumes the same child', async () => {
   let starts = 0;
   const transport = createTransport({
@@ -561,4 +582,82 @@ test('channel metrics count the initial request and a tool continuation separate
   })});
   const h=await harness(t);
   try {const messages=[{role:'user',content:'Weather?'}];let response=await post(h.base,{model:'x-free',providerID:'opencode',messages,tools:[tool]});let result=await response.json();const msg=result.choices[0].message;messages.push(msg,{role:'tool',tool_call_id:msg.tool_calls[0].id,content:'sunny'});response=await post(h.base,{model:'x-free',providerID:'opencode',messages,tools:[tool]});assert.equal(response.status,200);await response.json();assert.deepEqual(observed.calls,[4,4]);assert.deepEqual(observed.usage,[{id:4,total:12},{id:4,total:23}]);}finally{h.close()}
+});
+
+test('OPENCODE_DEBUG_HISTORY writes content-free request and response lines, and nothing when unset', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const { createHistoryDebug } = require('../lib/history-debug');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-history-debug-'));
+  const file = path.join(dir, 'history-debug.log');
+  const off = path.join(dir, 'off.log');
+  assert.equal(createHistoryDebug(off, {}), null, 'disabled unless the variable is exactly 1');
+  let starts = 0;
+  const run = historyDebug => createTransport({
+    ...config,
+    historyDebug,
+    spawnImpl: (_exe, _args, options) => {
+      starts++;
+      return fakeChild(async child => {
+        const headers = { authorization: 'Bearer ' + options.env.OC_ADAPTER_TOKEN, 'content-type': 'application/json' };
+        const bridge = await (await fetch(options.env.OC_ADAPTER_BRIDGE + '/config', { headers })).json();
+        const reply = await fetch(options.env.OC_ADAPTER_BRIDGE + '/tool', {
+          method: 'POST', headers,
+          body: JSON.stringify({ id: 'call_h' + starts, wire: bridge.tools[0].wireName, input: { city: 'Baghdad' } }),
+        });
+        const result = await reply.text();
+        child.stdout.write(JSON.stringify({ type: 'text', part: { text: 'Sunny: ' + result } }) + '\n');
+        child.stdout.write(JSON.stringify({ type: 'step_finish', part: { reason: 'stop', tokens: { input: 20, output: 5, cache: { read: 100, write: 0 } } } }) + '\n');
+        child.stdout.end();
+        child.emit('exit', 0);
+      });
+    },
+  });
+  const h = await harness(run(createHistoryDebug(file, { OPENCODE_DEBUG_HISTORY: '1' })));
+  try {
+    const messages = [{ role: 'system', content: 'SECRET-SYSTEM' }, { role: 'user', content: 'SECRET-QUESTION' }];
+    let body = await (await post(h.base, { model: 'x-free', messages, tools: [tool] })).json();
+    messages.push(body.choices[0].message, { role: 'tool', tool_call_id: body.choices[0].message.tool_calls[0].id, content: 'SECRET-RESULT' });
+    body = await (await post(h.base, { model: 'x-free', messages, tools: [tool] })).json();
+    assert.equal(body.choices[0].finish_reason, 'stop');
+  } finally {
+    h.close();
+  }
+  const text = fs.readFileSync(file, 'utf8');
+  assert.doesNotMatch(text, /SECRET-/, 'message content is never logged');
+  const lines = text.trim().split('\n').map(line => JSON.parse(line));
+  const requests = lines.filter(line => line.event === 'request');
+  const responses = lines.filter(line => line.event === 'response');
+  assert.equal(requests.length, 2);
+  assert.equal(responses.length, 2);
+  assert.equal(requests[0].routed, 'new_job');
+  assert.equal(requests[0].head_same_as_previous, 'n/a');
+  assert.equal(requests[1].routed, 'continuation');
+  assert.equal(requests[1].head_same_as_previous, false, 'head grew from 2 to 3 hashed messages');
+  assert.equal(requests[1].roles, 's u a t');
+  assert.equal(requests[1].messages, 4);
+  for (const key of ['ts', 'requestId', 'model', 'stream', 'body_bytes', 'chars_by_role', 'chars_total', 'est_prompt_tokens', 'largest', 'last3']) {
+    assert.ok(key in requests[1], key);
+  }
+  assert.equal(requests[1].chars_by_role.user, 'SECRET-QUESTION'.length);
+  assert.equal(requests[1].est_prompt_tokens, Math.round(requests[1].chars_total / 4));
+  assert.equal(requests[1].last3.length, 3);
+  assert.deepEqual(Object.keys(requests[1].largest[0]).sort(), ['chars', 'index', 'role']);
+  assert.equal(responses[0].finish_reason, 'tool_calls');
+  assert.equal(responses[1].finish_reason, 'stop');
+  assert.equal(responses[1].prompt_tokens, 120);
+  assert.equal(responses[1].cached_tokens, 100);
+  assert.equal(responses[1].completion_tokens, 5);
+  assert.equal(responses[1].total_tokens, 125);
+
+  const h2 = await harness(run(createHistoryDebug(off, {})));
+  try {
+    const response = await post(h2.base, { model: 'x-free', messages: [{ role: 'user', content: 'hi' }], tools: [tool] });
+    assert.equal(response.status, 200);
+    await response.json();
+  } finally {
+    h2.close();
+  }
+  assert.equal(fs.existsSync(off), false, 'nothing is written when the variable is unset');
+  fs.rmSync(dir, { recursive: true, force: true });
 });

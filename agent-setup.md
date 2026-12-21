@@ -81,6 +81,21 @@ Require `"channels":{"online":true…` and `"catalog":{"ok":true…`, and `"exec
 
 4. Send the baseline request once more and confirm `channels.used` grew in `/health`. That is the end-to-end proof: the turn actually left through a managed channel.
 5. Optional fidelity check — one tool round-trip. Send a request with one function, expect `finish_reason":"tool_calls"`, then resend with the assistant message plus a `tool` message carrying the result; expect `200` and real text.
+6. Multi-lane check. `app\data\route64\wireproxy.exe --version` must print `1.1.3+lanes.1` (the gateway installs the bundled build itself on start; if it cannot, rerun `setup-route64.cmd`). Then open three lanes and send three requests at the same time:
+
+```bat
+curl -s -X POST -H "authorization: Bearer oc-engine" -H "content-type: application/json" -d "{\"active\":3}" http://127.0.0.1:8095/admin/channels/active
+```
+
+   Require `{"ok":true,"active":3,"open":[…three ids…]}`. After the parallel requests, `/health` must show `channels.active` with three ids, `channels.gate.state` `open`, and `calls` above zero on more than one of those rows. Set the number back to what the owner wants (default 1).
+
+## Several channels at once (how it works)
+
+- Route64 routes the whole `/56` to the owner's one WireGuard identity. The bundled `app/tools/wireproxy.exe` is wireproxy 1.1.3 with a small change (`app/tools/wireproxy-lanes/`): one tunnel holds one address per `/64` lane and dials each connection from the lane named in its `Wireproxy-Source` header. No Route64 setting, key or tunnel file changes, and no second identity is needed. Never run a second tunnel with the same key.
+- `ACTIVE CHANNELS` (1–50, default 1) is the number of lanes open at once. The owner changes it on TODAY with `[ - ]` / `[ + ]` or `[` / `]`; it is saved as `activeChannels` in `app/data/settings.json`. Suggest raising it (for example to 5) before running many agents at once.
+- Each conversation stays on one lane, tool continuations included; new conversations go to the least loaded lane. A lane that has not served yet admits one turn first; three fresh lanes refused in a row pause new lanes for 15 minutes (`429 channels_cooling`, cleared by `POST /admin/lane-reset`). A limited lane is replaced without restarting the tunnel.
+- Up to `maxConcurrent` (20) turns run at once over all lanes; the rest queue. `supervisor.js` restarts the gateway after an unexpected exit and logs the exit code in `app/data/adapter.log`; `stop.cmd` and the power button are never undone.
+- Rebuilding the binary needs portable Go and is documented in `app/tools/wireproxy-lanes/README.md`. An agent does not need it for a normal install.
 
 ## 5. Hand back to the owner
 
