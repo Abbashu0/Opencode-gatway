@@ -79,7 +79,8 @@ channels use `./setup-route64.command --check` or `--disable`; stop first.
 - **Five turns per channel.** Up to 5 turns run per active channel
   (`channels.perChannel`): 1 channel runs 5, 4 run 20. The rest wait in the
   queue. Each running turn is one OpenCode process (about 340 MB measured on
-  Windows); below `minFreeMemMB` (1500) of free RAM new turns wait.
+  Windows); there is no per-minute start cap, and the optional
+  `minFreeMemMB` free-RAM guard is off by default (macOS counts cache as used).
 - Each conversation stays on its lane, tool continuations included; new
   conversations go to the least loaded lane. A lane that has not served yet
   admits one turn first. Three fresh lanes refused in a row pause new lanes for

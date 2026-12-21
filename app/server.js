@@ -126,16 +126,20 @@ const politeness = {
 };
 
 const queue = { waiting: [], active: 0, lastStart: 0, starts: [], memoryHold: false };
-const minFreeMem = (Number.isSafeInteger(config.minFreeMemMB) ? config.minFreeMemMB : 1500) * 1048576;
+// Optional free-RAM guard, off by default: os.freemem() on macOS counts only
+// unused pages (not reclaimable cache), so it held a Mac at one running turn.
+const minFreeMem = (Number.isSafeInteger(config.minFreeMemMB) && config.minFreeMemMB > 0 ? config.minFreeMemMB : 0) * 1048576;
 
 function pump() {
-  // Start rate scales with the open lanes too: maxPerMinute and minGapMs are per lane.
-  const perMinute = channels ? politeness.maxPerMinute * lanesOpen() : politeness.maxPerMinute;
-  const minGap = channels ? Math.max(50, Math.round(politeness.minGapMs / lanesOpen())) : politeness.minGapMs;
+  // With channels on, only the running limit (lanes x perChannel) and the lane
+  // gate pace turns: no per-minute cap and a 50 ms start gap, so 20-30 agents run
+  // at full speed. Without channels the politeness limits apply.
+  const perMinute = channels ? Infinity : politeness.maxPerMinute;
+  const minGap = channels ? 50 : politeness.minGapMs;
   while (queue.waiting.length && queue.active < runLimit()) {
     // Each running turn is an OpenCode process (measured ~340 MB per turn on 2026-12-22).
     // Below minFreeMemMB of free RAM no new turn starts until one finishes.
-    if (queue.active > 0 && os.freemem() < minFreeMem) {
+    if (minFreeMem > 0 && queue.active > 0 && os.freemem() < minFreeMem) {
       if (!queue.memoryHold) log(`free memory below ${Math.round(minFreeMem / 1048576)} MB; new turns wait`);
       queue.memoryHold = true;
       setTimeout(pump, 1000).unref();

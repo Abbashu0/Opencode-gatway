@@ -54,3 +54,11 @@ jobs:
           ./stop.command
           cd app
           node tests/smoke.js
+      - name: Live parallel turns smoke test
+        timeout-minutes: 6
+        env:
+          SMOKE_MODEL: deepseek-v4.1-flash-free
+        run: |
+          ./start.command --background
+          node app/tests/parallel-smoke.js 6
+          ./stop.command
