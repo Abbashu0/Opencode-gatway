@@ -78,3 +78,23 @@ test('a closed job leaves the wait with 499', async () => {
   b.closed = true;
   await assert.rejects(waiting, e => e.status === 499);
 });
+
+test('proven lanes take at most perLane conversations, then wait while another lane is proving', async () => {
+  const gate = createLaneGate({ perLane: 2, pollMs: 5 });
+  const p = job('p'); assert.equal(await gate.enter(p, loadOf([1, 2])), 1); p.channelId = 1; gate.output(p); gate.bound(p);
+  const c = job('c'); assert.equal(await gate.enter(c, loadOf([1, 2], { 1: 1 })), 2); gate.bound(c); // canary on lane 2
+  assert.equal(await gate.enter(job('x'), loadOf([1, 2], { 1: 1, 2: 1 })), 1);
+  let next = null;
+  const w = gate.enter(job('y'), loadOf([1, 2], { 1: 2, 2: 1 })).then(id => { next = id; });
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(next, null);
+  c.channelId = 2; gate.output(c);
+  await w;
+  assert.equal(next, 2);
+});
+
+test('with no lane proving, a full proven lane still takes overflow so nothing starves', async () => {
+  const gate = createLaneGate({ perLane: 1, pollMs: 5 });
+  const p = job('p'); await gate.enter(p, loadOf([4])); p.channelId = 4; gate.output(p); gate.bound(p);
+  assert.equal(await gate.enter(job('z'), loadOf([4], { 4: 3 })), 4);
+});
