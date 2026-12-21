@@ -26,7 +26,8 @@ async function main() {
   } else {
     const out = fs.openSync(path.join(data, 'gateway.out.log'), 'a');
     const err = fs.openSync(path.join(data, 'gateway.err.log'), 'a');
-    const child = spawn(process.execPath, [path.join(root, 'server.js')], {
+    // The supervisor restarts server.js after an unexpected exit (supervisor.js).
+    const child = spawn(process.execPath, [path.join(root, 'supervisor.js')], {
       cwd: root,
       detached: true,
       windowsHide: true,
@@ -70,7 +71,7 @@ async function main() {
   ].find(candidate => fs.existsSync(candidate) && spawnSync(candidate, [path.join(root, 'lib', 'bun-version.cjs')], { stdio: 'ignore', windowsHide: true, timeout: 5000 }).status === 0);
   if (process.stdout.isTTY) {
     if (bun) {
-      const child = spawn(bun, [path.join(root, 'monitor-opentui.mjs')], { cwd: root, stdio: 'inherit' });
+      const child = spawn(bun, [path.join(root, 'monitor-opentui.mjs'), '--start'], { cwd: root, stdio: 'inherit' });
       child.once('exit', code => { process.exitCode = code === 0 ? 0 : 1; });
       return;
     }

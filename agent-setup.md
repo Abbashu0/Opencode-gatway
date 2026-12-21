@@ -57,7 +57,8 @@ With the gateway stopped, run the following with the owner's actual file path:
 ./setup-route64.command "/absolute/private/path/to/route64.conf"
 ```
 
-The script installs a checksum-verified Wireproxy binary and verifies egress
+The script installs the bundled, checksum-verified multi-lane Wireproxy build
+(1.1.3+lanes.1) and verifies egress
 inside the /56 before enabling channels. A failed traffic check is not a
 successful setup. Do not work around an explicit provider network restriction.
 
@@ -75,3 +76,26 @@ stop, run `./update.command`, restart and verify again.
 Report observed checks, failures and whether the owner's tunnel carried model
 requests. Do not claim that untested models or future requests will work.
 Leave the owner's original download untouched unless asked to remove it.
+
+## 4. Several channels at once
+
+Check `app/data/route64/wireproxy --version` prints `1.1.3+lanes.1`; the
+gateway installs the bundled build itself on start, and otherwise rerun
+`./setup-route64.command`. Open three lanes:
+
+```sh
+curl -s -X POST -H "authorization: Bearer oc-engine" -H "content-type: application/json" -d '{"active":3}' http://127.0.0.1:8095/admin/channels/active
+```
+
+Require `{"ok":true,"active":3,…,"running":15,"perChannel":5}`. After three
+parallel requests `/health` must show three ids in `channels.active`,
+`channels.gate.state` `open` and `calls` above zero on more than one of those
+rows. Set the number back to what the owner wants (default 1).
+
+The running limit is active channels × 5 and each running turn is one OpenCode
+process; do not suggest more active channels than the Mac can hold. Each
+conversation stays on one lane; three fresh lanes refused in a row pause new
+lanes for 15 minutes. Never start a second tunnel with the same key.
+`app/supervisor.js` restarts the gateway after an unexpected exit;
+`./stop.command` is never undone. Rebuilding the binaries needs portable Go
+(`app/tools/wireproxy-lanes/README.md`); a normal install does not.

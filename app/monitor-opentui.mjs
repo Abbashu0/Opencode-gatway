@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createCliRenderer, createClipboard, createHostClipboard, createRendererClipboardAdapter } from '@opentui/core';
 import { createDashboard } from './lib/opentui-dashboard.mjs';
-import { createPowerControl, launchGatewayStarter } from './lib/monitor-power.mjs';
+import { createPowerControl, launchGatewayStarter, shouldRecover } from './lib/monitor-power.mjs';
 
 /*
  * Terminal dashboard for the OpenCode Adapter, in the same shape as the other
@@ -49,6 +49,16 @@ async function resetTps() {
     throw new Error(body?.error?.message || 'Could not reset TPS.');
   }
   try { state = await snapshot(); } catch { state = { ...state, speeds: {}, gatewayOffline: true, ready: false, problem: { message: 'Adapter offline; showing cached data' }, active: [] }; }
+  return state;
+}
+
+/* POST /admin/channels/active: number of Route64 lanes open at once (saved by the gateway). */
+async function setActiveChannels(active) {
+  let response;
+  try { response = await fetch(base + '/admin/channels/active', { method: 'POST', headers: { authorization, 'content-type': 'application/json' }, body: JSON.stringify({ active }), signal: AbortSignal.timeout(5000) }); }
+  catch { throw new Error('The adapter did not answer; is it running?'); }
+  if (!response.ok) { let body; try { body = await response.json(); } catch {} throw new Error(body?.error?.message || 'Could not change active channels.'); }
+  try { state = await snapshot(); } catch {}
   return state;
 }
 
@@ -107,7 +117,7 @@ try {
     const fallback = await clipboard.writeText(value, { destination: 'terminal-only' });
     return fallback.terminal.status === 'attempted' ? 'attempted' : 'failed';
   };
-  dashboard = createDashboard(renderer, state, { copy, resetTps, togglePower });
+  dashboard = createDashboard(renderer, state, { copy, resetTps, togglePower, setActiveChannels });
   renderer.keyInput.on('keypress', key => { if (dashboard.handle(key) === 'quit') close(); });
   process.once('SIGINT', close);
   process.once('SIGTERM', close);
@@ -145,14 +155,15 @@ try {
       busy = false;
       if (!closed && !powerInProgress && epoch===powerEpoch) {
         dashboard.update(state);
-        const retryable = ['gateway_offline', 'startup_failed'];
-        if (shouldStart && !state.ready && !startupInProgress && retryable.includes(state.problem?.type) && Date.now() >= nextStartupAt) requestStartup();
+        if (!state.ready && shouldRecover({enabled:shouldStart,closed,powerBusy:powerInProgress,starting:startupInProgress,stopRequested:fs.existsSync(stopMarker),problem:state.problem?.type,now:Date.now(),nextAttempt:nextStartupAt})) requestStartup();
       }
     }
   }, 1500);
 
   animation = setInterval(() => { if (!closed && (state.active || []).length) dashboard.update(state); }, 350);
-  if (shouldStart) requestStartup();
+  // The launcher already starts the gateway. Allow it time to bind before the
+  // monitor starts its recovery loop, avoiding two concurrent initial starts.
+  if (shouldStart) nextStartupAt = Date.now() + 3000;
   await renderer.closed;
   close();
 } catch (error) {

@@ -1,6 +1,12 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),{EventEmitter}=require('node:events');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net'),{spawn}=require('node:child_process');
+test('automatic recovery respects explicit stop and does not restart for quota',async()=>{
+ const {shouldRecover}=await import('../lib/monitor-power.mjs');
+ const s={enabled:true,closed:false,powerBusy:false,starting:false,stopRequested:false,problem:'gateway_offline',now:10,nextAttempt:10};
+ assert.equal(shouldRecover(s),true);
+ for(const changes of [{stopRequested:true},{powerBusy:true},{closed:true},{starting:true},{enabled:false},{problem:'quota'},{nextAttempt:11}])assert.equal(shouldRecover({...s,...changes}),false);
+});
 test('power switches by actual liveness and coalesces repeated clicks',async()=>{
  const {createPowerControl}=await import('../lib/monitor-power.mjs');let live=true,starts=0,stops=0;
  const power=createPowerControl({isLive:async()=>live,start:async()=>{starts++;live=true},stop:async()=>{stops++;await new Promise(r=>setTimeout(r,15));live=false},timeoutMs:1000});

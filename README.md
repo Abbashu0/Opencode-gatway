@@ -50,7 +50,7 @@ button or `./stop.command` stops the gateway and its own tunnel.
    ./setup-route64.command "$HOME/Downloads/route64.conf"
    ```
 
-   Setup downloads a pinned, checksum-verified Wireproxy build if needed,
+   Setup installs the bundled, checksum-verified multi-lane Wireproxy build,
    stores the configuration in ignored local data, and enables channels only
    after verifying IPv6 egress through the /56. It does not change system routes.
 5. Start the gateway with `./start.command`. In another Terminal in this
@@ -61,6 +61,36 @@ button or `./stop.command` stops the gateway and its own tunnel.
 An agent can perform setup with your participation by reading
 [`agent-setup.md`](agent-setup.md). Sign in personally. To inspect or disable
 channels use `./setup-route64.command --check` or `--disable`; stop first.
+
+## Several channels at once
+
+- **One tunnel, many lanes.** Route64 routes the whole `/56` to your one
+  WireGuard identity. The bundled Wireproxy (1.1.3+lanes.1, files
+  `app/tools/wireproxy-lanes-darwin-arm64` and `-amd64`, patch and rebuild
+  steps in `app/tools/wireproxy-lanes/README.md`) opens one tunnel holding one
+  address per `/64` and dials each connection from the lane it is asked for.
+  Nothing in Route64 or the WireGuard file changes. Never run a second tunnel
+  with the same key.
+- **ACTIVE CHANNELS (1-50, default 1).** TODAY shows
+  `ACTIVE CHANNELS [ - ] n [ + ]`, the running turns and the open lanes
+  (`CH-002 ·3`). Click the buttons or press `[` / `]`. The value is saved as
+  `activeChannels` in `app/data/settings.json`;
+  `POST /admin/channels/active {"active":n}` does the same.
+- **Five turns per channel.** Up to 5 turns run per active channel
+  (`channels.perChannel`): 1 channel runs 5, 4 run 20. The rest wait in the
+  queue. Each running turn is one OpenCode process (about 340 MB measured on
+  Windows); below `minFreeMemMB` (1500) of free RAM new turns wait.
+- Each conversation stays on its lane, tool continuations included; new
+  conversations go to the least loaded lane. A lane that has not served yet
+  admits one turn first. Three fresh lanes refused in a row pause new lanes for
+  15 minutes (`429 channels_cooling`, cleared by `POST /admin/lane-reset`). A
+  limited lane is replaced without restarting the tunnel.
+- `start.command` runs `app/supervisor.js`, which restarts the gateway after an
+  unexpected exit and logs the exit code in `app/data/adapter.log`. A stop from
+  `stop.command` or the power button is never undone.
+
+An existing install switches to the bundled build on its first start after
+`./update.command`; the tunnel file and channel ledger are kept.
 
 ## Connect and update
 

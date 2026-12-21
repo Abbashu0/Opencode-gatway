@@ -1,8 +1,10 @@
-Wireproxy 1.1.3
-===============
+Wireproxy 1.1.3+lanes.1
+=======================
 
-The macOS setup downloads the matching release and verifies its SHA-256 hash.
-The channel manager uses a loopback proxy; system routes are not changed.
+wireproxy-lanes-darwin-arm64 and wireproxy-lanes-darwin-amd64 are wireproxy
+1.1.3 with the multi-lane change in wireproxy-lanes/ (one tunnel, one address
+per /64 lane). setup-route64.command checks their SHA-256 before installing.
+The channel manager uses loopback proxies; system routes are not changed.
 
 Upstream: https://github.com/pufferffish/wireproxy (ISC licence)
 

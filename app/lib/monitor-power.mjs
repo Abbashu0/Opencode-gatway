@@ -1,5 +1,12 @@
 import {spawn} from 'node:child_process';
 
+// Recover only when the gateway disappeared, not on model or channel failures,
+// and never override an explicit stop or an in-flight power operation.
+export function shouldRecover({enabled,closed,powerBusy,starting,stopRequested,problem,now,nextAttempt}){
+ return !!enabled&&!closed&&!powerBusy&&!starting&&!stopRequested&&
+  ['gateway_offline','startup_failed'].includes(problem)&&now>=nextAttempt;
+}
+
 // The launcher may continue background runtime discovery after the gateway is
 // already listening. Wait for the child to start, not for it to exit.
 export function launchGatewayStarter({node,script,cwd,args=['--background'],spawnImpl=spawn}){

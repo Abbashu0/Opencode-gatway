@@ -39,7 +39,9 @@ const templateFile = path.join(dir, 'template.conf');
 const ledgerFile = path.join(dir, 'channels.json');
 const binaryName = process.platform === 'win32' ? 'wireproxy.exe' : 'wireproxy';
 const workerBinary = path.join(dir, binaryName);
-const bundledBinary = process.env.OPENCODE_WIREPROXY || path.join(__dirname, binaryName);
+// The multi-lane build (1.1.3+lanes.1) ships per platform; see wireproxy-lanes/README.md.
+const bundledName = process.platform === 'win32' ? 'wireproxy.exe' : 'wireproxy-lanes-darwin-' + (process.arch === 'arm64' ? 'arm64' : 'amd64');
+const bundledBinary = process.env.OPENCODE_WIREPROXY || path.join(__dirname, bundledName);
 const settingsFile = path.join(dataDir, 'settings.json');
 const BIND = '127.0.0.1:51005';
 
@@ -203,8 +205,9 @@ async function verify(owner, verifyDir) {
      * IPv6 for the destination (AAAA over DoH, CONNECT by literal), so the
      * machine itself does not need an IPv6 address for this check.
      */
-    const proxy = manager.current?.proxyPort;
-    if (!proxy) throw new Error('the tunnel proxy port is unavailable');
+    // A lease gives the first lane's own loopback proxy (one tunnel, one source /64 per lane).
+    const lease = await manager.acquire({ record: false });
+    const proxy = lease.proxy;
     // The low byte of the fourth hextet can vary, but all 56 prefix bits match.
     const prefix = owner.parts.slice(0, 3).join(':').toLowerCase();
     let answer = '';
@@ -216,7 +219,7 @@ async function verify(owner, verifyDir) {
      */
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        answer = (await curl(['-s', '--max-time', '20', '-x', 'http://127.0.0.1:' + proxy, 'https://api64.ipify.org'])).trim();
+        answer = (await curl(['-s', '--max-time', '20', '-x', proxy, 'https://api64.ipify.org'])).trim();
         break;
       } catch (error) {
         if (error.code === 'ENOENT') throw new Error('curl is required to verify the tunnel');

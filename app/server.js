@@ -17,12 +17,14 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { createTelemetry } = require('./lib/telemetry');
+const { createTelemetry, StreamUsageObserver } = require('./lib/telemetry');
 const { createTransport, describeWait, containsImages } = require('./lib/transport');
+const { createHistoryDebug } = require('./lib/history-debug');
 const { createCatalog, promptPolicy } = require('./lib/models');
 const { capVariant } = require('./lib/variant');
 const { resolveRuntimeDir, seedRuntime } = require('./lib/runtime');
 const { ChannelManager } = require('./lib/channels');
+const { createLaneGate } = require('./lib/lane-gate');
 
 const root = __dirname;
 const config = require(process.env.OPENCODE_ADAPTER_CONFIG || path.join(root, 'config.json'));
@@ -32,8 +34,17 @@ const dataDir = process.env.OPENCODE_ADAPTER_DATA || path.join(root, 'data');
 try {
   const local = JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8'));
   if (typeof local.channelsEnabled === 'boolean') config.channels = { ...config.channels, enabled: local.channelsEnabled };
+  if (Number.isSafeInteger(local.activeChannels)) config.channels = { ...config.channels, active: local.activeChannels };
 } catch (error) { if (error.code !== 'ENOENT') throw new Error('Local settings are unreadable; refusing to start.'); }
 const logFile = path.join(dataDir, 'adapter.log');
+function saveSettings(patch) {
+  const file = path.join(dataDir, 'settings.json');
+  let current = {};
+  try { current = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch (error) { if (error.code !== 'ENOENT') throw failure(503, 'settings_unreadable', 'data/settings.json is unreadable; it was not changed.'); }
+  const tmp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ ...current, ...patch }, null, 2) + '\n', { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
 const stateFile = path.join(dataDir, 'state.json');
 fs.mkdirSync(dataDir, { recursive: true });
 
@@ -42,11 +53,23 @@ const log = (line) => {
   try { fs.appendFileSync(logFile, `${stamp}  ${line}\n`); } catch {}
   if (process.stdout.isTTY || process.env.OPENCODE_ADAPTER_VERBOSE === '1') console.log(line);
 };
+// Keep a bounded, content-free diagnostic when Node exits or crashes. An OS
+// force-kill cannot run these handlers and is reported as an unclean exit.
+process.on('uncaughtExceptionMonitor', error => {
+  const code = /^[A-Za-z0-9_.-]{1,48}$/.test(String(error?.code||'')) ? error.code : 'unknown';
+  log(`fatal exception code=${code} name=${String(error?.name||'Error').replace(/[^A-Za-z0-9_.-]/g,'').slice(0,48)}`);
+});
+// Log an unhandled promise rejection instead of letting it end the gateway.
+process.on('unhandledRejection', error => {
+  const code = /^[A-Za-z0-9_.-]{1,48}$/.test(String(error?.code||'')) ? error.code : 'unknown';
+  log(`unhandled rejection code=${code} name=${String(error?.name||'Error').replace(/[^A-Za-z0-9_.-]/g,'').slice(0,48)}`);
+});
+process.on('exit', code => log(`process exit code=${Number.isInteger(code)?code:'unknown'}`));
 try { if (fs.statSync(logFile).size > 5 * 1024 * 1024) fs.truncateSync(logFile, 0); } catch {}
 
 const telemetry = createTelemetry(path.join(dataDir, 'usage.json'));
 let channels=null,channelStartupError=null;
-if(config.channels?.enabled){try{channels=new ChannelManager({dir:process.env.OPENCODE_CHANNELS_DIR||path.join(dataDir,'route64'),total:config.channels.total||256,baseIndex:config.channels.baseIndex??1,log});void channels.start().catch(e=>{channelStartupError=e.message;log('Channel startup failed: '+e.message)});}catch(e){channelStartupError=e.message;log('Channel configuration failed: '+e.message);}}
+if(config.channels?.enabled){try{channels=new ChannelManager({dir:process.env.OPENCODE_CHANNELS_DIR||path.join(dataDir,'route64'),total:config.channels.total||256,baseIndex:config.channels.baseIndex??1,active:config.channels.active??1,log});void channels.start().catch(e=>{channelStartupError=e.message;log('Channel startup failed: '+e.message)});}catch(e){channelStartupError=e.message;log('Channel configuration failed: '+e.message);}}
 
 const catalog = createCatalog(config, log);
 const startedAt = Date.now();
@@ -70,11 +93,17 @@ const transport = createTransport({
   hardMs: Number.isSafeInteger(config.timeoutMs) ? config.timeoutMs : 0,
   toolWaitMs: Number.isSafeInteger(config.toolWaitMs) ? config.toolWaitMs : 600000,
   heartbeatMs: Number.isSafeInteger(config.heartbeatMs) ? config.heartbeatMs : 15000,
-  maxJobs: Number.isSafeInteger(config.maxConcurrent) ? config.maxConcurrent : 2,
+  // maxConcurrent limits running turns (the queue below). Conversations that
+  // wait for a client tool keep their child, so the child cap is larger and a
+  // new agent waits in the queue instead of getting 429 local_capacity.
+  maxJobs: Number.isSafeInteger(config.maxChildren) ? config.maxChildren : Math.max(64, 3 * (Number.isSafeInteger(config.maxConcurrent) ? config.maxConcurrent : 2)),
+  quietMs: Number.isSafeInteger(config.channels?.quietMs) ? config.channels.quietMs : 120000,
+  laneGate: channels ? createLaneGate({ breakerLanes: Number.isSafeInteger(config.channels?.breakerLanes) ? config.channels.breakerLanes : 3, breakerMs: Number.isSafeInteger(config.channels?.breakerMs) ? config.channels.breakerMs : 900000, log }) : null,
   cooldownMs: config.politeness?.cooldownMs ?? 300000,
   cooldownFile: path.join(dataDir, 'cooldown.json'),
   channels,
   channelRetries: Number.isSafeInteger(config.channels?.maxRetries) ? config.channels.maxRetries : 0,
+  historyDebug: createHistoryDebug(path.join(dataDir, 'history-debug.log')),
 });
 
 /* --------------------------------------------------------- politeness queue */
@@ -127,11 +156,14 @@ function acquire(signal) {
       signal?.removeEventListener?.('abort', entry.abort);
     };
     entry.abort = () => { drop(); reject(failure(499, 'client_disconnected', 'Client disconnected.')); };
-    entry.timer = setTimeout(() => {
-      drop();
-      reject(failure(429, 'queue_timeout', 'Timed out waiting for a free adapter slot.'));
-    }, politeness.maxQueueWaitMs);
-    entry.timer.unref?.();
+    // maxQueueWaitMs 0 waits as long as the client stays connected.
+    if (politeness.maxQueueWaitMs > 0) {
+      entry.timer = setTimeout(() => {
+        drop();
+        reject(failure(429, 'queue_timeout', 'Timed out waiting for a free adapter slot.'));
+      }, politeness.maxQueueWaitMs);
+      entry.timer.unref?.();
+    }
     signal?.addEventListener?.('abort', entry.abort, { once: true });
     queue.waiting.push(entry);
     pump();
@@ -258,7 +290,7 @@ function snapshot() {
   const status = transport.status();
   const blocked = Object.fromEntries(Object.entries(status.cooldowns || {}).filter(([id]) => !(channels && current.models.some(model => model.id === id && model.providerID === 'opencode'))));
   const available = current.models.filter(model => !blocked[model.id]);
-  const channelState=channels?.snapshot()||null;
+  const channelState=channels?{...channels.snapshot(),gate:transport.laneGate?.status(channels.active)||null}:null;
   const channelReady=!config.channels?.enabled||(channelState?.online===true);
   const ready = current.ok && current.models.length > 0 && status.installed && available.length > 0 && channelReady;
   const problem = ready ? null : !channelReady ? {type:'channel_unavailable',message:channelState?.problem||channelStartupError||'Starting Route64 channel'} : !status.installed
@@ -368,12 +400,32 @@ const server = http.createServer(async (req, res) => {
       return reply(res, 200, { ok: true, cleared: model || 'all', cooldowns });
     }
 
+    // Retire one open lane for 60 s (?channel=<index>, default the first open lane); the next free lane replaces it.
     if (req.method === 'POST' && url.pathname === '/admin/rotate') {
-      if (!channels || !channels.current) throw failure(503, 'channel_unavailable', 'No active channel to rotate.');
-      const previous = channels.current.id;
+      if (!channels || !channels.active.length) throw failure(503, 'channel_unavailable', 'No active channel to rotate.');
+      const asked = url.searchParams.get('channel');
+      const previous = asked === null ? channels.active[0] : Number(asked);
+      if (!channels.active.includes(previous)) throw failure(400, 'invalid_channel', 'That channel is not open.');
       channels.markLimited(previous, 60, 'manual_rotation', true);
-      await channels.ensure();
-      return reply(res, 200, { ok: true, previous, current: channels.current?.id ?? null });
+      transport.laneGate?.limited(previous, { manual: true });
+      return reply(res, 200, { ok: true, previous, active: channels.active.slice() });
+    }
+
+    // Number of lanes open at once (1..50), saved in data/settings.json.
+    if (req.method === 'POST' && url.pathname === '/admin/channels/active') {
+      if (!channels) throw failure(503, 'channel_unavailable', 'Route64 channels are not enabled.');
+      const body = await readJson(req);
+      const wanted = Number(body?.active);
+      if (!Number.isSafeInteger(wanted) || wanted < 1) throw failure(400, 'invalid_request', 'active must be a whole number from 1.');
+      const active = channels.setTarget(wanted);
+      saveSettings({ activeChannels: active });
+      log(`active channels set to ${active}`);
+      return reply(res, 200, { ok: true, active, open: channels.active.slice(), maxActive: channels.maxActive });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/admin/lane-reset') {
+      transport.laneGate?.reset();
+      return reply(res, 200, { ok: true, gate: transport.laneGate?.status() || null });
     }
 
     if (req.method === 'POST' && url.pathname === '/admin/shutdown') {
@@ -419,8 +471,8 @@ const server = http.createServer(async (req, res) => {
     if (containsImages(body.messages) && !model.vision) throw failure(400, 'unsupported_input', 'Image input is not declared for this model. Select a vision-capable model.');
     if(config.channels?.enabled && !channels && model.providerID==='opencode')throw failure(503,'channel_unavailable','Route64 channel manager is unavailable; direct routing is disabled.');
 
-    const slot = await acquire(abort.signal);
     item = telemetry.begin(requestId, body.model, body.stream === true);
+    const slot = await acquire(abort.signal);
     item.phase = 'connecting';
     const startedAtMs = performance.now();
     /*
@@ -431,9 +483,12 @@ const server = http.createServer(async (req, res) => {
      */
     let ttftMs = null;
     if (body.stream === true) {
+      const observer = new StreamUsageObserver();
       const write = res.write.bind(res);
       res.write = (chunk, ...rest) => {
         if (ttftMs === null) ttftMs = performance.now() - startedAtMs;
+        observer.push(chunk);
+        if (observer.outputEvents && item) item.phase = 'streaming';
         return write(chunk, ...rest);
       };
     }
@@ -473,6 +528,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.on('clientError', (error, socket) => {
+  // A peer can reset its TCP connection after the HTTP parser rejects it.
+  // Without a listener, a later socket error can terminate the whole gateway.
+  socket.on('error', () => socket.destroy());
   if (!socket.writable) return socket.destroy();
   socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
 });
