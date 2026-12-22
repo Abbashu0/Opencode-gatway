@@ -499,10 +499,10 @@ export function createDashboard(renderer, initial = {}, options = {}) {
       const percent = `  ${pct.toFixed(pct === 0 || pct === 100 ? 0 : 1)}%`;
       const timer = `  UTC RESET ${utcCountdown()}`;
       const suffix = width >= 120 ? available+timer : timer;
-      // Lane admission: a fresh lane admits one canary turn; COOLING pauses rotation.
+      // Lane admission: a fresh lane admits one canary turn.
       const g = channels.gate;
-      const gateText = !g ? '' : g.state === 'cooling' ? '  COOLING ' + units(g.coolingMs) : g.state === 'probing' ? '  LANE PROBING' + (g.waiting ? ' \u00b7 ' + g.waiting + ' waiting' : '') : '  LANE OPEN';
-      const gateColor = !g ? P.muted : g.state === 'cooling' ? P.amber : g.state === 'probing' ? P.cyan : P.green;
+      const gateText = !g ? '' : g.state === 'probing' ? '  LANE PROBING' + (g.waiting ? ' \u00b7 ' + g.waiting + ' waiting' : '') : '  LANE OPEN';
+      const gateColor = !g ? P.muted : g.state === 'probing' ? P.cyan : P.green;
       const barWidth = Math.max(5, Math.min(40, width - 8 - label.length - percent.length - suffix.length - gateText.length));
       const filled = limited ? Math.max(1, Math.round(barWidth * limited / totalChannels)) : 0;
       // Second row: how many lanes are open at once, with [-] / [+], and each open lane's running turns.
