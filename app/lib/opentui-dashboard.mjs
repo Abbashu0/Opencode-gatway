@@ -567,7 +567,8 @@ export function createDashboard(renderer, initial = {}, options = {}) {
       const tps = Number.isFinite(speed?.average) ? '~' + speed.average.toFixed(1) : '\u2013';
       const plan = wait ? 'PAUSED' : model.free ? 'FREE' : 'PAID';
       const tools = model.tools === true ? 'native' : model.tools === false ? 'off' : 'unverified';
-      const vision = model.vision || model.supports_images ? 'YES' : '\u2013';
+      // NO when the model's facts are declared and exclude images; a dash only when nothing is known.
+      const vision = model.vision || model.supports_images ? 'YES' : Number.isFinite(model.context) ? 'NO' : '\u2013';
       const name = (running ? spinner : wait ? '\u25cb' : '\u25cf') + ' ' + String(model.name || model.id);
       const row = '  ' + fit(name, nameWidth) + ' ' + fit(plan, 5) + ' ' + fit(wait ? units(wait) : tools, 10)
         + (tier === 3 ? ' ' + fit(vision, 6) + ' ' + right(short(model.context), 8) : '')
