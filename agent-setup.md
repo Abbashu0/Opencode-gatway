@@ -99,3 +99,11 @@ lanes for 15 minutes. Never start a second tunnel with the same key.
 `app/supervisor.js` restarts the gateway after an unexpected exit;
 `./stop.command` is never undone. Rebuilding the binaries needs portable Go
 (`app/tools/wireproxy-lanes/README.md`); a normal install does not.
+
+## Web search (gateway side)
+
+Every model gets a `gateway_web_search` tool. The gateway runs the search itself through Exa's public MCP endpoint (`https://mcp.exa.ai/mcp`, no key), so search works in any client app, not only ZCode. A model may search up to 5 times per client turn; after that the tool is removed and the model must answer.
+
+Config in `config.local.json`: `"webSearch": { "enabled": true, "perTurn": 5 }`. Set `enabled` to `false` to turn it off.
+
+ZCode's own WebSearch tool still fails with these models, because it is provider-native and only works with Anthropic-kind providers. Models use `gateway_web_search` instead. WebFetch works as before.

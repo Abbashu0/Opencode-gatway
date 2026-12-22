@@ -22,7 +22,9 @@ const PROVIDER = 'opencode';
  * that answers is used.
  */
 function probe(executable) {
-  const result = spawnSync(executable, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
+  const run = () => spawnSync(executable, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  let result = run();
+  if (result.error && result.error.code === 'ETIMEDOUT') result = run();
   if (result.error || result.status !== 0) return null;
   const version = String(result.stdout || '').trim().split(/\r?\n/).find(Boolean);
   return version || null;
@@ -39,12 +41,12 @@ function resolveExecutable(configured) {
     if (version) return { path: candidate, version, source: 'known' };
   }
   const found = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['opencode'], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
-  const listed = (found.stdout || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const listed = (found.stdout || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).filter(item => process.platform !== 'win32' || /\.exe$/i.test(item));
   for (const candidate of listed) {
     const version = probe(candidate);
     if (version) return { path: candidate, version, source: 'path' };
   }
-  return { path: listed[0] || candidates.find(item => fs.existsSync(item)) || 'opencode', version: null, source: 'fallback' };
+  return { path: candidates.find(item => fs.existsSync(item)) || listed[0] || 'opencode', version: null, source: 'fallback' };
 }
 
 function readCatalog(executable) {
