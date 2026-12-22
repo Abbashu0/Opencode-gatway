@@ -94,8 +94,8 @@ rows. Set the number back to what the owner wants (default 1).
 
 The running limit is active channels × 5 and each running turn is one OpenCode
 process; do not suggest more active channels than the Mac can hold. Each
-conversation stays on one lane; three fresh lanes refused in a row pause new
-lanes for 15 minutes. Never start a second tunnel with the same key.
+conversation stays on one lane; a refused lane is replaced with no cooling
+pause. Never start a second tunnel with the same key.
 `app/supervisor.js` restarts the gateway after an unexpected exit;
 `./stop.command` is never undone. Rebuilding the binaries needs portable Go
 (`app/tools/wireproxy-lanes/README.md`); a normal install does not.

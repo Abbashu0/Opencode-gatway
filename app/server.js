@@ -108,7 +108,7 @@ const transport = createTransport({
   // new agent waits in the queue instead of getting 429 local_capacity.
   maxJobs: Number.isSafeInteger(config.maxChildren) ? config.maxChildren : () => Math.max(64, 3 * runLimit()),
   quietMs: Number.isSafeInteger(config.channels?.quietMs) ? config.channels.quietMs : 120000,
-  laneGate: channels ? createLaneGate({ perLane: perChannel, breakerLanes: Number.isSafeInteger(config.channels?.breakerLanes) ? config.channels.breakerLanes : 3, breakerMs: Number.isSafeInteger(config.channels?.breakerMs) ? config.channels.breakerMs : 900000, log }) : null,
+  laneGate: channels ? createLaneGate({ perLane: perChannel, log }) : null,
   cooldownMs: config.politeness?.cooldownMs ?? 300000,
   cooldownFile: path.join(dataDir, 'cooldown.json'),
   channels,
@@ -454,7 +454,6 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && url.pathname === '/admin/lane-reset') {
-      transport.laneGate?.reset();
       return reply(res, 200, { ok: true, gate: transport.laneGate?.status() || null });
     }
 

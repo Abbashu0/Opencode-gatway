@@ -83,9 +83,9 @@ channels use `./setup-route64.command --check` or `--disable`; stop first.
   `minFreeMemMB` free-RAM guard is off by default (macOS counts cache as used).
 - Each conversation stays on its lane, tool continuations included; new
   conversations go to the least loaded lane. A lane that has not served yet
-  admits one turn first. Three fresh lanes refused in a row pause new lanes for
-  15 minutes (`429 channels_cooling`, cleared by `POST /admin/lane-reset`). A
-  limited lane is replaced without restarting the tunnel.
+  admits one turn first; a refused lane leaves the open set and the next
+  unlimited lane replaces it, with no cooling pause. A limited lane is replaced
+  without restarting the tunnel.
 - `start.command` runs `app/supervisor.js`, which restarts the gateway after an
   unexpected exit and logs the exit code in `app/data/adapter.log`. A stop from
   `stop.command` or the power button is never undone.

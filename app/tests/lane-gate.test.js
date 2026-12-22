@@ -30,30 +30,35 @@ test('a proven lane takes the next turn on the least loaded lane', async () => {
   assert.equal(gate.status([3, 4]).state, 'open');
 });
 
-test('three lanes refused before serving stop new probes; with no proven lane turns get 429', async () => {
-  let clock = 1000;
-  const gate = createLaneGate({ breakerLanes: 3, breakerMs: 60000, now: () => clock, pollMs: 5 });
-  for (const id of [1, 2, 3]) { const j = job('c' + id); await gate.enter(j, loadOf([id])); gate.limited(id); gate.done(j); }
-  assert.equal(gate.status([4]).state, 'cooling');
-  await assert.rejects(gate.enter(job('n'), loadOf([4])), e => e.status === 429 && e.type === 'channels_cooling' && e.retryAfter === 60);
-  clock += 61000;
-  assert.equal(await gate.enter(job('later'), loadOf([4])), 4);
+test('refused lanes never pause probing; the next fresh lane is still entered', async () => {
+  const gate = createLaneGate({ pollMs: 5 });
+  for (const id of [1, 2, 3, 4, 5]) {
+    const j = job('c' + id);
+    assert.equal(await gate.enter(j, loadOf([id])), id);
+    gate.limited(id);
+    gate.done(j);
+  }
+  assert.equal(gate.status([6]).state, 'probing');
+  assert.equal(await gate.enter(job('n'), loadOf([6])), 6);
 });
 
-test('while cooling, a proven lane keeps serving', async () => {
-  const gate = createLaneGate({ breakerLanes: 1, breakerMs: 60000, pollMs: 5 });
+test('a proven lane keeps serving after unproven lanes are refused', async () => {
+  const gate = createLaneGate({ pollMs: 5 });
   const p = job('p'); await gate.enter(p, loadOf([7])); p.channelId = 7; gate.output(p);
-  const c = job('c'); await gate.enter(c, loadOf([7, 8]).bind(null)); // goes to unproven 8
+  const c = job('c'); await gate.enter(c, loadOf([7, 8])); // goes to unproven 8
   gate.limited(8);
-  assert.equal(gate.status([7]).state, 'cooling');
-  assert.equal(await gate.enter(job('x'), loadOf([7, 9])), 7);
+  assert.equal(gate.status([7]).state, 'open');
+  assert.equal(await gate.enter(job('x'), loadOf([7, 9])), 9);
 });
 
-test('a lane exhausted after serving and a manual rotation do not trip the breaker', async () => {
-  const gate = createLaneGate({ breakerLanes: 2, pollMs: 5 });
-  for (const id of [1, 2, 3]) { const j = job('s' + id); await gate.enter(j, loadOf([id])); j.channelId = id; gate.output(j); gate.limited(id); }
-  const m = job('m'); await gate.enter(m, loadOf([9])); gate.limited(9, { manual: true });
-  assert.notEqual(gate.status([]).state, 'cooling');
+test('status never reports cooling', async () => {
+  const gate = createLaneGate({ pollMs: 5 });
+  for (const id of [1, 2, 3]) { const j = job('s' + id); await gate.enter(j, loadOf([id])); gate.limited(id); }
+  const s = gate.status([9]);
+  assert.equal(s.state, 'probing');
+  assert.equal(s.coolingMs, undefined);
+  assert.equal(s.failedLanes, undefined);
+  assert.equal(s.breakerLanes, undefined);
 });
 
 test('a stalled canary stops blocking its lane after canaryMs', async () => {
