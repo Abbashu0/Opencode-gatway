@@ -25,6 +25,7 @@ const VARIANTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', '
 const TOOL_PUBLISH_DELAY_MS = 120;
 
 const { createLaneGate } = require('./lane-gate');
+const websearch = require('./websearch');
 const failure = (status, type, message, extra) => Object.assign(new Error(message), { status, type }, extra);
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 
@@ -287,6 +288,12 @@ function createTransport(options) {
     channelRetries = 0,
     quotaProbe = null,
     historyDebug = null,
+    // Gateway-side web search (lib/websearch.js): offered to every model as the
+    // tool `gateway_web_search` and run here, so it works for any client.
+    webSearch = false,
+    searchImpl = websearch.search,
+    // Searches allowed per client turn; without a cap a model can search in a loop and never answer.
+    searchesPerTurn = 5,
     laneGate = null,
     quietMs = 120000,
   } = options;
@@ -351,6 +358,9 @@ function createTransport(options) {
          * the same decision.
          */
         keepNative: job.keepNative === true,
+        webSearch: webSearch === true,
+        // false once this turn used its search budget: the plugin then drops the tool
+        webSearchOpen: webSearch === true && (job.searches || 0) < searchesPerTurn,
         options: request.options,
       });
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -371,6 +381,36 @@ function createTransport(options) {
         clearTimeout(job.publishTimer);
         job.publishTimer = setTimeout(() => publish(job), TOOL_PUBLISH_DELAY_MS);
         job.publishTimer.unref?.();
+      }).catch(() => { if (!res.headersSent) res.writeHead(400); res.end(); });
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/search') {
+      if (!webSearch) { res.writeHead(404); res.end(); return; }
+      readBody(req, 64 * 1024).then(async raw => {
+        let value;
+        try { value = JSON.parse(raw); } catch { res.writeHead(400); res.end(); return; }
+        const query = typeof value?.query === 'string' ? value.query.trim().slice(0, 400) : '';
+        if (query.length < 2) { res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }); res.end('A search query of at least two characters is required.'); return; }
+        const list = v => (Array.isArray(v) ? v.filter(x => typeof x === 'string' && x).slice(0, 20) : undefined);
+        job.searches = (job.searches || 0) + 1;
+        if (job.searches > searchesPerTurn) {
+          res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+          res.end(`The web search limit for this turn (${searchesPerTurn}) is reached. Do not search again; answer now from the results you already have, and say what you could not confirm.`);
+          return;
+        }
+        touch(job, idleMs);
+        const started = Date.now();
+        try {
+          const results = await searchImpl(query, { allowedDomains: list(value.allowed_domains), blockedDomains: list(value.blocked_domains) });
+          log(`web search: ${results.length} results in ${Date.now() - started}ms`);
+          if (!job.closed) touch(job, idleMs);
+          res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+          res.end(websearch.formatResults(query, results));
+        } catch (error) {
+          log(`web search failed: ${String(error?.message || error).slice(0, 160)}`);
+          res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+          res.end('Web search is unavailable right now: ' + String(error?.message || 'unknown error').slice(0, 160));
+        }
       }).catch(() => { if (!res.headersSent) res.writeHead(400); res.end(); });
       return;
     }
@@ -836,6 +876,7 @@ function createTransport(options) {
     if (!job.builtinAgent) args.push('--agent', agent);
     const permission = { '*': 'deny', external_directory: 'deny' };
     for (const tool of job.request.tools) permission[tool.wireName] = 'allow';
+    if (webSearch) permission.gateway_web_search = 'allow';
     const env = {
       ...process.env,
       OC_ADAPTER_BRIDGE: `http://127.0.0.1:${port}`,
@@ -977,6 +1018,7 @@ function createTransport(options) {
       channelId: null,
       channelAttempts: 0,
       networkRetries: 0,
+      searches: 0,
       everPublishedTool: false,
       probeChild: null,
       startedAt: Date.now(),
@@ -1045,6 +1087,7 @@ function createTransport(options) {
       job.request = nextRequest;
       job.lastRequest = nextRequest;
       job.waiting = false;
+      job.searches = 0;
       job.text = '';
       job.reasoning = '';
       job.parts = '';

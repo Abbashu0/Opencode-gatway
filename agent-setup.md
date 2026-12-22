@@ -97,6 +97,14 @@ curl -s -X POST -H "authorization: Bearer oc-engine" -H "content-type: applicati
 - Up to 5 turns run per active channel (`channels.perChannel`), so the running limit is active channels × 5; the rest queue. Each running turn is one OpenCode process (~340 MB); there is no per-minute start cap with channels on, and the optional `minFreeMemMB` guard is off by default. Do not suggest more active channels than the PC can hold (about 4–5 on a 16 GB PC). `supervisor.js` restarts the gateway after an unexpected exit and logs the exit code in `app/data/adapter.log`; `stop.cmd` and the power button are never undone.
 - Rebuilding the binary needs portable Go and is documented in `app/tools/wireproxy-lanes/README.md`. An agent does not need it for a normal install.
 
+## Web search (gateway side)
+
+Every model gets a `gateway_web_search` tool. The gateway runs the search itself through Exa's public MCP endpoint (`https://mcp.exa.ai/mcp`, no key), so search works in any client app, not only ZCode. A model may search up to 5 times per client turn; after that the tool is removed and the model must answer.
+
+Config in `config.local.json`: `"webSearch": { "enabled": true, "perTurn": 5 }`. Set `enabled` to `false` to turn it off.
+
+ZCode's own WebSearch tool still fails with these models, because it is provider-native and only works with Anthropic-kind providers. Models use `gateway_web_search` instead. WebFetch works as before.
+
 ## 5. Hand back to the owner
 
 1. Tell the owner: base URL `http://127.0.0.1:8095/v1`, the key shown in the dashboard, and that `start.cmd` opens it.

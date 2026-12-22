@@ -114,6 +114,8 @@ const transport = createTransport({
   channels,
   channelRetries: Number.isSafeInteger(config.channels?.maxRetries) ? config.channels.maxRetries : 0,
   historyDebug: createHistoryDebug(path.join(dataDir, 'history-debug.log')),
+  webSearch: config.webSearch?.enabled !== false,
+  searchesPerTurn: Number.isSafeInteger(config.webSearch?.perTurn) && config.webSearch.perTurn > 0 ? config.webSearch.perTurn : 5,
 });
 
 /* --------------------------------------------------------- politeness queue */

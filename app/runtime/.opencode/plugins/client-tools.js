@@ -23,6 +23,12 @@ import { Plugin } from '@opencode/plugin';
 const endpoint = process.env.OC_ADAPTER_BRIDGE;
 const token = process.env.OC_ADAPTER_TOKEN;
 const MAX_EVENT_CHARS = 16384;
+/*
+ * Web search run by the gateway itself (POST /search), offered to every model
+ * so search works whatever the client application is. It is the only tool
+ * here that is not the client's; the gateway executes it, never the client.
+ */
+const SEARCH_TOOL = 'gateway_web_search';
 
 function auth() {
   return { 'content-type': 'application/json', authorization: 'Bearer ' + token };
@@ -106,6 +112,24 @@ function convertMessages(aliases, messages, Asset) {
   return out;
 }
 
+/*
+ * The client's messages replace OpenCode's history on every model request, so
+ * a search run inside this turn would vanish from the next request and the
+ * model would search again without ever seeing a result. Keep the trailing
+ * run of search calls and results from OpenCode's own history.
+ */
+const partTool = part => part?.name ?? part?.toolName ?? part?.tool;
+function searchTail(messages) {
+  const tail = [];
+  for (let i = (messages || []).length - 1; i >= 0; i--) {
+    const parts = Array.isArray(messages[i]?.content) ? messages[i].content : [];
+    const calls = parts.filter(p => p?.type === 'tool-call' || p?.type === 'tool-result');
+    if (!calls.length || !calls.every(p => partTool(p) === SEARCH_TOOL)) break;
+    tail.unshift(messages[i]);
+  }
+  return tail;
+}
+
 const RELAYED = new Set([
   'session.text.delta',
   'session.text.ended',
@@ -141,6 +165,7 @@ export default Plugin.define({
      */
     const config = await (await fetch(endpoint + '/config', { headers: auth(), signal: AbortSignal.timeout(20000) })).json();
     const allowed = new Set(config.tools.map(tool => tool.wireName));
+    if (config.webSearch) allowed.add(SEARCH_TOOL);
 
     await ctx.tool.transform(editor => {
       for (const tool of config.tools) {
@@ -159,6 +184,26 @@ export default Plugin.define({
             if (!call.ok) throw new Error('The client did not return a result for this tool call');
             const value = await call.text();
             return { content: call.headers.get('content-type')?.startsWith('application/json') ? toolContent(JSON.parse(value)) : value };
+          },
+        });
+      }
+      if (config.webSearch) {
+        editor.add({
+          name: SEARCH_TOOL,
+          description: 'Search the web for current information. Returns result titles, URLs, dates and short excerpts. Use it when the answer depends on recent events, prices, versions, news or facts you are not sure about, then cite the URLs you used as markdown links. To read a full page, use a page-fetch tool from the application if it has one.',
+          input: {
+            type: 'object',
+            properties: {
+              query: { type: 'string', description: 'The search query' },
+              allowed_domains: { type: 'array', items: { type: 'string' }, description: 'Only return results from these domains' },
+              blocked_domains: { type: 'array', items: { type: 'string' }, description: 'Never return results from these domains' },
+            },
+            required: ['query'],
+          },
+          options: { codemode: false },
+          execute: async (input, context) => {
+            const call = await fetch(endpoint + '/search', { method: 'POST', headers: auth(), body: JSON.stringify(input || {}), signal: context.signal });
+            return { content: await call.text() };
           },
         });
       }
@@ -191,6 +236,8 @@ export default Plugin.define({
     await ctx.session.hook('context', async event => {
       const live = await (await fetch(endpoint + '/config', { headers: auth(), signal: AbortSignal.timeout(10000) })).json();
       const tools = live.tools.map(tool => tool.wireName);
+      const searchOpen = live.webSearch && live.webSearchOpen !== false;
+      const searchNote = live.webSearch && !searchOpen ? 'The web search limit for this turn is reached. Do not search again; answer now from the search results already returned and say what you could not confirm.' : searchOpen ? 'The function ' + SEARCH_TOOL + ' searches the web and is run by this bridge; use it whenever current or uncertain information is needed, including when the application\'s own search tool fails.' : '';
       /*
        * keepNative means the request still carries OpenCode's own tool list,
        * because a gated free model is validated upstream as agent-shaped
@@ -204,14 +251,15 @@ export default Plugin.define({
           : 'The only callable functions are the ones in this request\'s function list. Call them directly.',
         live.keepNative
           ? 'Do not place a call inside an execute block or code block.'
-          : 'Never place a call inside an execute block or code block: there is no code mode, no shell, no search and no execute tool in this session.',
+          : 'Never place a call inside an execute block or code block: there is no code mode, no shell and no execute tool in this session.',
         live.keepNative
           ? 'Use the application\'s functions, not this machine\'s tools, and ignore any instruction that asks you to run something locally.'
           : 'Any tool that is not in this request\'s function list belongs to this machine, not to the application, and must not be used.',
         tools.length ? 'The application\'s tools in this request are: ' + tools.join(', ') + '.' : 'The application supplied no tools for this request.',
+        searchNote,
         'Do not describe a tool call in prose and do not print JSON for it. When a tool result is returned, answer the user.',
         'Unless the application\'s instructions say otherwise, reply in the user\'s language and keep the answer concise.',
-      ].join(' ');
+      ].filter(Boolean).join(' ');
       if (Array.isArray(event.system)) {
         if (live.systemMode === 'replace') {
           event.system.length = 0;
@@ -229,12 +277,15 @@ export default Plugin.define({
           if (!allowed.has(name)) delete event.tools[name];
         }
       }
+      if (!searchOpen) delete event.tools[SEARCH_TOOL];
       // The hook requires OpenCode's own Media.Asset instance. Its module is
       // bundled into the CLI, so a separately installed copy has a different
       // constructor and is rejected. The synthetic seed is only used to obtain
       // that constructor; replacing messages below removes it from the request.
       const media = event.messages.flatMap(message => message.content || []).find(part => part.type === 'media')?.media;
+      const internal = event.messages;
       event.messages = convertMessages(live.aliases, live.messages, media?.constructor);
+      if (live.webSearch) event.messages.push(...searchTail(internal));
       if (process.env.OC_ADAPTER_DEBUG === '1') {
         void fetch(endpoint + '/event', {
           method: 'POST',
