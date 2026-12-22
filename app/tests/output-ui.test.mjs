@@ -43,6 +43,7 @@ test('published stealth model limits and image declarations appear in the dashbo
       expect(row).toContain(context);
       expect(row).toContain(output);
       expect(row.includes('YES')).toBe(vision);
+      expect(/\bNO\b/.test(row)).toBe(!vision);
       expect(row).toContain('native');
     }
   } finally { setup.renderer.destroy(); await setup.renderer.closed; }
