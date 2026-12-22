@@ -577,7 +577,12 @@ export function createDashboard(renderer, initial = {}, options = {}) {
         + ' ' + right(tps, 9) + (tier >= 2 ? '  ' + right(ttft(first?.average), 7) : '')
         + (tier === 3 ? '  ' + right(formatCost(estimateModel(model.id, usage)), costCell) : '');
       const color = wait ? P.amber : running ? P.cyan : model.free ? P.green : P.muted;
-      chunks.push([color, row + '\n'], [P.muted, '    ID  '], [P.cyan, model.id, hovered === 'model:' + model.id], [P.muted, '\n']);
+      if (tier === 3) {
+        const cut = ('  ' + fit(name, nameWidth) + ' ' + fit(plan, 5) + ' ' + fit(wait ? units(wait) : tools, 10) + ' ').length;
+        const visionColor = vision === 'YES' ? P.green : vision === 'NO' ? P.red : color;
+        chunks.push([color, row.slice(0, cut)], [visionColor, row.slice(cut, cut + 6)], [color, row.slice(cut + 6) + '\n']);
+      } else chunks.push([color, row + '\n']);
+      chunks.push([P.muted, '    ID  '], [P.cyan, model.id, hovered === 'model:' + model.id], [P.muted, '\n']);
       rowIds.push(model.id, model.id);
     }
     if (!chunks.length) chunks.push([P.muted, '  No models in this view']);
