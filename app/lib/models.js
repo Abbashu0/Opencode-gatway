@@ -93,6 +93,7 @@ function createCatalog(config, log = () => {}) {
         tools: meta?.tools === true ? true : null,
         variant: typeof meta?.variant === 'string' && meta.variant ? meta.variant : null,
         variantCap: typeof meta?.variantCap === 'string' && meta.variantCap ? meta.variantCap : null,
+        variants: Array.isArray(meta?.variants) && meta.variants.length ? meta.variants.filter(v => typeof v === 'string' && v) : null,
         free: providerID === PROVIDER && pattern.test(id),
       });
     };

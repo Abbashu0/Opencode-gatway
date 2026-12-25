@@ -806,6 +806,10 @@ function createTransport(options) {
       return failure(503, 'free_tier_gate', 'OpenCode refused: the free tier must be used from inside OpenCode. Open the app once, confirm a free model answers, then retry.', { retryAfter });
     }
     if(channelJob && /provider\.transport/i.test(text) && /ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT|ENETUNREACH/i.test(text))return failure(502,'channel_transport_error','The channel connection failed before the request completed.');
+    if (/Variant unavailable/i.test(text)) {
+      const detailMessage = typeof value?.message === 'string' && value.message.trim() ? value.message.trim() : null;
+      return failure(400, 'variant_unavailable', detailMessage ? `OpenCode rejected the reasoning effort: ${detailMessage}` : `OpenCode does not offer this reasoning effort for ${model}.`);
+    }
     if (/not.?found|unknown model|no-route|model.*unavailable/i.test(text)) return failure(400, 'model_gone', 'OpenCode reported that the model is not available.');
     if (/provider\.invalid-request|invalid image data|invalid_request_error/i.test(text)) {
       const detailMessage = typeof value?.message === 'string' && value.message.trim() ? value.message.trim() : null;

@@ -32,7 +32,12 @@
       "output": 32000,
       "vision": true,
       "variantCap": "high",
-      "name": "DeepSeek V4.1 Flash 1214 Free"
+      "name": "DeepSeek V4.1 Flash 1214 Free",
+      "variants": [
+        "low",
+        "high",
+        "max"
+      ]
     },
     {
       "id": "glm-5.3-flash-free",
@@ -48,7 +53,12 @@
       "tools": true,
       "output": 65536,
       "vision": true,
-      "name": "Hy4.1 flash Free"
+      "name": "Hy4.1 flash Free",
+      "variants": [
+        "none",
+        "high"
+      ],
+      "variantCap": "high"
     },
     {
       "id": "longcat-2.5-free",
@@ -78,7 +88,15 @@
       "vision": true,
       "tools": true,
       "output": 131072,
-      "name": "Nemotron 3.5 Super VL Free"
+      "name": "Nemotron 3.5 Super VL Free",
+      "variants": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ]
     },
     {
       "id": "beam-free",
@@ -152,7 +170,15 @@
       "output": 270000,
       "vision": true,
       "tools": true,
-      "name": "Muse Ember 1.1 Free"
+      "name": "Muse Ember 1.1 Free",
+      "variants": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
     }
   ],
   "channels": {

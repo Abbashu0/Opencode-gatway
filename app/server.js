@@ -22,7 +22,7 @@ const { createTelemetry, StreamUsageObserver } = require('./lib/telemetry');
 const { createTransport, describeWait, containsImages } = require('./lib/transport');
 const { createHistoryDebug } = require('./lib/history-debug');
 const { createCatalog, promptPolicy } = require('./lib/models');
-const { capVariant } = require('./lib/variant');
+const { capVariant, clampToVariants } = require('./lib/variant');
 const { resolveRuntimeDir, seedRuntime } = require('./lib/runtime');
 const { ChannelManager } = require('./lib/channels');
 const { createLaneGate } = require('./lib/lane-gate');
@@ -524,7 +524,7 @@ const server = http.createServer(async (req, res) => {
     let usage = null;
     try {
       const requestedVariant = model.variant || body.variant || body.reasoning_effort || null;
-      const effectiveVariant = capVariant(model, requestedVariant);
+      const effectiveVariant = clampToVariants(model, requestedVariant);
       if (effectiveVariant !== requestedVariant) log(`variant ${requestedVariant} capped to ${effectiveVariant} for ${model.id} (output ${model.output})`);
       result = await transport.complete({
         ...body,
