@@ -300,6 +300,9 @@ function createTransport(options) {
 
   const jobs = new Map();
   const calls = new Map();
+  // Consecutive "probe passed but client turn refused" strikes per lane id.
+  // Reset when a lane serves a turn (see settle) or reaches the limit.
+  const laneStrikes = new Map();
   // Route64 lanes: a lane that has not served yet admits one canary turn first
   // (lib/lane-gate.js). The channel manager asks the gate when it picks a lane.
   const gate = channels ? (laneGate || createLaneGate({ log })) : null;
@@ -520,6 +523,7 @@ function createTransport(options) {
       return;
     }
     gate?.output(job);
+    if(job.channelId != null) laneStrikes.set(job.channelId,0);
     const usage = openAiUsage(result.usage);
     if(job.channelId != null) channels?.recordUsage?.(job.channelId, usage?.total ?? null);
     if (request.stream) {
@@ -945,7 +949,32 @@ function createTransport(options) {
             if(job.channelAttempts<channelRetries){channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Confirmed channel limit; retrying safely before response');void spawnChild(job);return;}
             job.error=failure(429,'channels_retry_exhausted','Several channels reported limits. Retry later; the next request can use another available channel.',{retryAfter:job.error.retryAfter});
           }
-          if(check==='available')job.error=failure(503,'request_shape_refused','The adapter request was refused but a normal OpenCode probe succeeded on the same channel; no channel was marked exhausted.');
+          if(check==='available'){
+            // The probe is a tiny "Reply with exactly OK" turn: it passes on
+            // almost any remaining budget, so one pass cannot prove the lane
+            // accepts this (large) client turn. Count consecutive refusals
+            // per lane; the third is treated as a lane limit (marked with a
+            // short-lived pause only when upstream gave no reset time) and
+            // rotated, instead of pinning the client to a dead lane forever.
+            // A single fresh refusal with no output yet is also retried once
+            // on another lane via channelAttempts, without marking this lane.
+            const laneId=job.channelLease.id;
+            const strikes=laneStrikes.get(laneId)||0;
+            job.shapeStrikes=(job.shapeStrikes||0)+1;
+            if(strikes+1>=3){
+              laneStrikes.set(laneId,0);
+              const secs=Number(job.error.retryAfter);
+              const pauseSecs=Number.isFinite(secs)&&secs>0?Math.min(secs,300):300;
+              channels.markLimited?.(laneId,pauseSecs,'shape_refusal_strikes',!(Number.isFinite(secs)&&secs>0));
+              gate?.limited(laneId);
+              if(job.channelAttempts<channelRetries){const previous=job.channelLease;channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Shape refusals on lane '+laneId+' reached the strike limit; rotating');void spawnChild(job);return;}
+              job.error=failure(503,'request_shape_refused','The adapter request was refused repeatedly on this channel while a small probe succeeded; the channel was paused briefly and no other channel succeeded. Start a new conversation.',{retryAfter:pauseSecs});
+            }else{
+              laneStrikes.set(laneId,strikes+1);
+              if(job.channelAttempts<channelRetries&&job.shapeStrikes<3){const previous=job.channelLease;channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Request refused on lane '+laneId+' but probe passed; trying another lane (strike '+(strikes+1)+'/3)');void spawnChild(job);return;}
+              job.error=failure(503,'request_shape_refused','The adapter request was refused but a normal OpenCode probe succeeded on the same channel; no channel was marked exhausted.',{retryAfter:30});
+            }
+          }
           else if(check!=='quota')job.error=failure(503,'quota_unverified','OpenCode reported a limit, but it could not be distinguished from request eligibility or a network failure.');
         }catch(e){job.error=failure(503,'quota_unverified','Could not safely verify the provider limit.');}
       }
