@@ -304,9 +304,6 @@ function createTransport(options) {
 
   const jobs = new Map();
   const calls = new Map();
-  // Consecutive "probe passed but client turn refused" strikes per lane id.
-  // Reset when a lane serves a turn (see settle) or reaches the limit.
-  const laneStrikes = new Map();
   // Route64 lanes: a lane that has not served yet admits one canary turn first
   // (lib/lane-gate.js). The channel manager asks the gate when it picks a lane.
   const gate = channels ? (laneGate || createLaneGate({ log })) : null;
@@ -527,7 +524,6 @@ function createTransport(options) {
       return;
     }
     gate?.output(job);
-    if(job.channelId != null) laneStrikes.set(job.channelId,0);
     const usage = openAiUsage(result.usage);
     if(job.channelId != null) channels?.recordUsage?.(job.channelId, usage?.total ?? null);
     if (request.stream) {
@@ -864,7 +860,22 @@ function createTransport(options) {
    * still works through acquire().
    */
   async function bindChannel(job){
-    const lease = channels.rebind ? await channels.rebind(job.channelLease, job) : await channels.acquire();
+    // A retry after a refusal/limit must not land back on a lane this same
+    // request already tried: with one lane open, pick() otherwise returns
+    // the same lane forever and no strike ever accumulates. Force a fresh
+    // acquire that excludes tried lanes whenever the current lease is gone.
+    if(job.channelLease){
+      if(channels.rebind) return await channels.rebind(job.channelLease, job);
+      const lease = await channels.acquire();
+      channels.recordCall?.(lease.id);
+      return lease;
+    }
+    const tried = job.triedLanes;
+    if(channels.acquireExcluding && tried && tried.size){
+      try{ return await channels.acquireExcluding(tried, job); }
+      catch(e){ if(e?.type!=='channels_exhausted') throw e; /* fall through to normal pick */ }
+    }
+    const lease = channels.rebind ? await channels.rebind(null, job) : await channels.acquire();
     if(!channels.rebind) channels.recordCall?.(lease.id);
     return lease;
   }
@@ -953,35 +964,29 @@ function createTransport(options) {
           const check=known?'quota':(quotaProbe?await quotaProbe({job,proxy:job.channelLease.proxy}):await probeFreeLane(job,job.channelLease.proxy));
           if(job.closed)return;
           if(check==='quota'){
-            const previous=job.channelLease;channels.markLimited(previous.id,job.error.retryAfter,'provider_limit_confirmed_by_cli',job.error.retryAfterEstimated);gate?.limited(previous.id);
+            const previous=job.channelLease;job.triedLanes.add(previous.id);channels.markLimited(previous.id,job.error.retryAfter,'provider_limit_confirmed_by_cli',job.error.retryAfterEstimated);gate?.limited(previous.id);
             if(job.channelAttempts<channelRetries){channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Confirmed channel limit; retrying safely before response');void spawnChild(job);return;}
             job.error=failure(429,'channels_retry_exhausted','Several channels reported limits. Retry later; the next request can use another available channel.',{retryAfter:job.error.retryAfter});
           }
           if(check==='available'){
             // The probe is a tiny "Reply with exactly OK" turn: it passes on
             // almost any remaining budget, so one pass cannot prove the lane
-            // accepts this (large) client turn. Count consecutive refusals
-            // per lane; the third is treated as a lane limit (marked with a
-            // short-lived pause only when upstream gave no reset time) and
-            // rotated, instead of pinning the client to a dead lane forever.
-            // A single fresh refusal with no output yet is also retried once
-            // on another lane via channelAttempts, without marking this lane.
+            // accepts this (large) client turn — it only proves the lane is
+            // not globally exhausted. Treat a refusal as evidence against
+            // this lane for large turns: record the lane as tried by this
+            // request, retry on a different lane, and pause the lane briefly
+            // (120 s, longer if upstream gave a reset time) so other clients
+            // stop landing on it. Two refusals of this same client turn on
+            // two different lanes end the turn as request_shape_refused.
             const laneId=job.channelLease.id;
-            const strikes=laneStrikes.get(laneId)||0;
+            job.triedLanes.add(laneId);
+            const secs=Number(job.error.retryAfter);
+            const pauseSecs=Number.isFinite(secs)&&secs>0?Math.min(secs,86400):120;
+            channels.markLimited?.(laneId,pauseSecs,'shape_refusal',!(Number.isFinite(secs)&&secs>0));
+            gate?.limited(laneId);
             job.shapeStrikes=(job.shapeStrikes||0)+1;
-            if(strikes+1>=3){
-              laneStrikes.set(laneId,0);
-              const secs=Number(job.error.retryAfter);
-              const pauseSecs=Number.isFinite(secs)&&secs>0?Math.min(secs,300):300;
-              channels.markLimited?.(laneId,pauseSecs,'shape_refusal_strikes',!(Number.isFinite(secs)&&secs>0));
-              gate?.limited(laneId);
-              if(job.channelAttempts<channelRetries){const previous=job.channelLease;channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Shape refusals on lane '+laneId+' reached the strike limit; rotating');void spawnChild(job);return;}
-              job.error=failure(503,'request_shape_refused','The adapter request was refused repeatedly on this channel while a small probe succeeded; the channel was paused briefly and no other channel succeeded. Start a new conversation.',{retryAfter:pauseSecs});
-            }else{
-              laneStrikes.set(laneId,strikes+1);
-              if(job.channelAttempts<channelRetries&&job.shapeStrikes<3){const previous=job.channelLease;channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Request refused on lane '+laneId+' but probe passed; trying another lane (strike '+(strikes+1)+'/3)');void spawnChild(job);return;}
-              job.error=failure(503,'request_shape_refused','The adapter request was refused but a normal OpenCode probe succeeded on the same channel; no channel was marked exhausted.',{retryAfter:30});
-            }
+            if(job.channelAttempts<channelRetries&&job.shapeStrikes<2){const previous=job.channelLease;channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Request refused on lane '+laneId+' but probe passed; paused lane and trying another lane');void spawnChild(job);return;}
+            job.error=failure(503,'request_shape_refused','The adapter request was refused on this channel (small probe passed) and on a retry channel; the lanes were paused briefly. Start a new conversation or wait, then retry.',{retryAfter:Math.min(pauseSecs,300)});
           }
           else if(check!=='quota')job.error=failure(503,'quota_unverified','OpenCode reported a limit, but it could not be distinguished from request eligibility or a network failure.');
         }catch(e){job.error=failure(503,'quota_unverified','Could not safely verify the provider limit.');}
@@ -1054,6 +1059,8 @@ function createTransport(options) {
       channelLease: null,
       channelId: null,
       channelAttempts: 0,
+      triedLanes: new Set(),
+      shapeStrikes: 0,
       networkRetries: 0,
       searches: 0,
       everPublishedTool: false,

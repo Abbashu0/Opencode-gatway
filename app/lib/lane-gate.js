@@ -35,8 +35,8 @@ function createLaneGate({ canaryMs = 90000, perLane = 5, log = () => {}, now = D
   const state = id => { let s = lanes.get(id); if (!s) lanes.set(id, s = { proven: false, canary: null, canaryAt: 0 }); return s; };
   function wake() { for (const resume of [...waiting.values()]) resume(); }
 
-  function choose(job, load) {
-    const list = load();
+  function choose(job, load, exclude = null) {
+    const list = exclude && exclude.size ? load().filter(lane => !exclude.has(lane.id)) : load();
     if (!list.length) throw failure(429, 'channels_exhausted', 'No channel is currently available; check reset times');
     for (const lane of list) {
       const s = state(lane.id);
@@ -55,11 +55,11 @@ function createLaneGate({ canaryMs = 90000, perLane = 5, log = () => {}, now = D
     return null;
   }
 
-  async function enter(job, load) {
+  async function enter(job, load, exclude = null) {
     try {
       for (;;) {
         if (job.closed) throw failure(499, 'client_disconnected', 'The conversation closed while waiting for a channel.');
-        const id = choose(job, load);
+        const id = choose(job, load, exclude);
         if (id !== null) { chosen.set(job.token, id); return id; }
         await new Promise(resolve => {
           const timer = setTimeout(resolve, pollMs);

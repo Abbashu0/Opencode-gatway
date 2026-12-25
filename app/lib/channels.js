@@ -119,8 +119,12 @@ class ChannelManager{
    dropSockets:()=>proxy.drop()};
   this.leases.add(lease);return lease;
  }
- async pick(job){if(this.gate&&job)return this.gate.enter(job,()=>this.load());const list=this.load();if(!list.length)throw failure(429,'channels_exhausted','No channel is currently available; check reset times');return list.reduce((a,b)=>b.refs<a.refs?b:a).id}
+ async pick(job,exclude=null){if(this.gate&&job)return this.gate.enter(job,()=>this.load(),exclude);const all=this.load();const list=exclude&&exclude.size?all.filter(l=>!exclude.has(l.id)):all;if(!list.length)throw failure(429,'channels_exhausted','No channel is currently available; check reset times');return list.reduce((a,b)=>b.refs<a.refs?b:a).id}
  async acquire(options={}){await this.ensure();return this.lease(await this.pick(null),options)}
+ /* Lease a lane this request has not tried yet (shape/quota retry). Opens
+  * fresh lanes beyond the target window when every open lane is excluded,
+  * so a dead first lane cannot be re-picked by the least-loaded rule. */
+ async acquireExcluding(exclude,job=null){await this.ensure();this.fill();let list=this.load().filter(l=>!exclude.has(l.id));if(!list.length){for(let i=0;i<this.total;i++){const id=(this.baseIndex+i)%this.total;if(!exclude.has(id)&&!this.isLimited(id)){list=[{id,refs:this.refs.get(id)||0}];break}}}if(!list.length)throw failure(429,'channels_exhausted','No other channel is currently available; check reset times');const chosen=list.reduce((a,b)=>b.refs<a.refs?b:a).id;this.recordCall(chosen);return this.lease(chosen)}
  /*
   * Every model turn is bound to the lane that actually carries it. A lease
   * whose lane is still unlimited stays where it is (a tool continuation keeps
