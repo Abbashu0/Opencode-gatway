@@ -203,7 +203,11 @@ function validate(body) {
   const maxTokens = body.max_completion_tokens ?? body.max_tokens;
   if (maxTokens !== undefined) {
     if (!Number.isSafeInteger(maxTokens) || maxTokens < 1) throw failure(400, 'invalid_request', 'Invalid maximum output tokens.');
-    options.maxTokens = maxTokens;
+    // Some upstream providers reject max_output_tokens below 16. Clients that
+    // ask for a tiny cap (probes, cheap tests) would otherwise get an opaque
+    // 502. Clamp to the provider minimum; the reply is still truncated to
+    // the client's cap where the client enforces it.
+    options.maxTokens = Math.max(16, maxTokens);
   }
 
   if (body.tool_choice === 'none') tools.length = 0;
@@ -807,6 +811,10 @@ function createTransport(options) {
     }
     if(channelJob && /provider\.transport/i.test(text) && /ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT|ENETUNREACH/i.test(text))return failure(502,'channel_transport_error','The channel connection failed before the request completed.');
     if (/not.?found|unknown model|no-route|model.*unavailable/i.test(text)) return failure(400, 'model_gone', 'OpenCode reported that the model is not available.');
+    if (/provider\.invalid-request|invalid image data|invalid_request_error/i.test(text)) {
+      const detailMessage = typeof value?.message === 'string' && value.message.trim() ? value.message.trim() : null;
+      return failure(400, 'invalid_request', detailMessage ? `OpenCode rejected this request: ${detailMessage}` : 'OpenCode rejected this request as invalid.');
+    }
     return failure(502, 'upstream_error', 'OpenCode could not complete this request.');
   }
 
