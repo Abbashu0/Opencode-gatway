@@ -961,7 +961,7 @@ function createTransport(options) {
           // request itself. Measured 2026-12-27: a new session with ~25k input
           // tokens passes and ~40k is refused, on unused lanes too. So no lane
           // is marked or rotated, and the status is one clients do not retry.
-          if(check==='available')job.error=failure(413,'request_shape_refused','OpenCode\'s free tier refused this request although a small probe passed on the same channel. Large requests are refused on unused channels too, so retrying now will not help: compact the conversation or start a new one.');
+          if(check==='available')job.error=failure(413,'request_shape_refused','OpenCode\'s free tier refused this request although a small probe passed on the same channel. Large requests are refused on unused channels too, so retrying now will not help: start a new conversation.');
           else if(check!=='quota')job.error=failure(503,'quota_unverified','OpenCode reported a limit, but it could not be distinguished from request eligibility or a network failure.');
         }catch(e){job.error=failure(503,'quota_unverified','Could not safely verify the provider limit.');}
       }
