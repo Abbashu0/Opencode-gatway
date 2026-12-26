@@ -23,6 +23,15 @@ const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const MODEL_ID = /^[A-Za-z0-9_.:/-]{1,160}$/;
 const VARIANTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const TOOL_PUBLISH_DELAY_MS = 120;
+// Shape-refusal handling: a large client turn refused while a tiny probe
+// passes is NOT a lane quota. Pause that lane briefly (fixed, never the
+// upstream window) and, after repeated refusals on several lanes within a
+// short window, pause the model itself so a retrying client stops spawning
+// a CLI child — and burning two fresh lanes — every few seconds.
+const SHAPE_PAUSE_MS = 120000;
+const SHAPE_MODEL_PAUSE_MS = 60000;
+const SHAPE_MODEL_STRIKE_LIMIT = 3;
+const SHAPE_MODEL_STRIKE_WINDOW_MS = 120000;
 
 const { createLaneGate } = require('./lane-gate');
 const websearch = require('./websearch');
@@ -48,6 +57,17 @@ function loadCooldowns(file) {
     }
     return out;
   } catch { return {}; }
+}
+
+// Upstream often nests retryAfterMs inside a JSON string body
+// (response.body = "{\"error\":{...,\"retryAfterMs\":123}}"). Parse one level.
+function parseNestedRetryMs(body) {
+  if (typeof body !== 'string' || !body.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(body);
+    const v = Number(parsed?.retryAfterMs ?? parsed?.error?.retryAfterMs);
+    return Number.isFinite(v) && v > 0 ? v : undefined;
+  } catch { return undefined; }
 }
 
 function saveCooldowns(file, cooldowns) {
@@ -304,6 +324,11 @@ function createTransport(options) {
 
   const jobs = new Map();
   const calls = new Map();
+  // Per-lane shape-refusal strikes: timestamps of "probe passed, client turn
+  // refused" on that lane. Cleared when the lane serves a turn (settle).
+  const laneShapeStrikes = new Map(); // laneId -> number[] (timestamps)
+  // Per-model shape-refusal strike windows for the model cooldown backoff.
+  const modelShapeStrikes = new Map(); // model -> number[] (timestamps)
   // Route64 lanes: a lane that has not served yet admits one canary turn first
   // (lib/lane-gate.js). The channel manager asks the gate when it picks a lane.
   const gate = channels ? (laneGate || createLaneGate({ log })) : null;
@@ -524,6 +549,8 @@ function createTransport(options) {
       return;
     }
     gate?.output(job);
+    if(job.channelId != null) laneShapeStrikes.delete(job.channelId);
+    modelShapeStrikes.delete(job.model);
     const usage = openAiUsage(result.usage);
     if(job.channelId != null) channels?.recordUsage?.(job.channelId, usage?.total ?? null);
     if (request.stream) {
@@ -772,7 +799,17 @@ function createTransport(options) {
   function mapProviderError(value, job = null) {
     const model = job?.model || 'this model';
     const text = typeof value === 'string' ? value : JSON.stringify(value ?? {});
-    const retryMs = Number(value?.retryAfterMs);
+    // Upstream nests the real hint (response.body is itself JSON, and the
+    // provider error may wrap it): read retryAfterMs from every known level
+    // instead of only the top object, which never carries it.
+    const retryMs = Number(
+      value?.retryAfterMs
+      ?? value?.response?.retryAfterMs
+      ?? value?.error?.retryAfterMs
+      ?? parseNestedRetryMs(value?.response?.body)
+      ?? parseNestedRetryMs(value?.error?.body)
+      ?? NaN
+    );
     const channelJob = !!job?.channelLease;
     const wait = ms => (Number.isFinite(ms) && ms > 0 ? describeWait(ms) : 'a while');
     /*
@@ -984,13 +1021,24 @@ function createTransport(options) {
             // two different lanes end the turn as request_shape_refused.
             const laneId=job.channelLease.id;
             job.triedLanes.add(laneId);
-            const secs=Number(job.error.retryAfter);
-            const pauseSecs=Number.isFinite(secs)&&secs>0?Math.min(secs,86400):120;
-            channels.markLimited?.(laneId,pauseSecs,'shape_refusal',!(Number.isFinite(secs)&&secs>0));
+            // Fixed short pause: never inherit the upstream quota window
+            // (which is ~an hour) for a shape refusal — that is what burned
+            // lane after lane for the whole window.
+            const pauseSecs=SHAPE_PAUSE_MS/1000;
+            channels.markLimited?.(laneId,pauseSecs,'shape_refusal',true);
             gate?.limited(laneId);
+            const now=Date.now();
+            const laneList=(laneShapeStrikes.get(laneId)||[]).filter(t=>now-t<SHAPE_MODEL_STRIKE_WINDOW_MS);
+            laneList.push(now);
+            if(laneList.length>=3){laneShapeStrikes.delete(laneId);channels.markLimited?.(laneId,600,'shape_refusal',true);log('Lane '+laneId+' shape-refused 3 times; paused 600s');}
+            else laneShapeStrikes.set(laneId,laneList);
+            const modelList=(modelShapeStrikes.get(job.model)||[]).filter(t=>now-t<SHAPE_MODEL_STRIKE_WINDOW_MS);
+            modelList.push(now);
+            if(modelList.length>=SHAPE_MODEL_STRIKE_LIMIT){modelShapeStrikes.delete(job.model);pause(job.model,SHAPE_MODEL_PAUSE_MS);log('Model '+job.model+' shape-refused '+SHAPE_MODEL_STRIKE_LIMIT+' times; paused '+Math.round(SHAPE_MODEL_PAUSE_MS/1000)+'s');}
+            else modelShapeStrikes.set(job.model,modelList);
             job.shapeStrikes=(job.shapeStrikes||0)+1;
             if(job.channelAttempts<channelRetries&&job.shapeStrikes<2){const previous=job.channelLease;channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Request refused on lane '+laneId+' but probe passed; paused lane and trying another lane');void spawnChild(job);return;}
-            job.error=failure(503,'request_shape_refused','The adapter request was refused on this channel (small probe passed) and on a retry channel; the lanes were paused briefly. Start a new conversation or wait, then retry.',{retryAfter:Math.min(pauseSecs,300)});
+            job.error=failure(503,'request_shape_refused','The adapter request was refused on this channel (small probe passed) and on a retry channel; the lanes were paused briefly. Start a new conversation or wait, then retry.',{retryAfter:Math.max(pauseSecs,Math.ceil(remaining(job.model)/1000))});
           }
           else if(check!=='quota')job.error=failure(503,'quota_unverified','OpenCode reported a limit, but it could not be distinguished from request eligibility or a network failure.');
         }catch(e){job.error=failure(503,'quota_unverified','Could not safely verify the provider limit.');}
@@ -1158,7 +1206,7 @@ function createTransport(options) {
       return traced(job, 'continuation', waiting);
     }
 
-    const wait = channels && request.providerID==='opencode' ? 0 : remaining(request.model);
+    const wait = remaining(request.model);
     if (wait > 0) {
       throw failure(429, 'quota',
         `The adapter is paused for ${request.model} after a rate limit; about ${describeWait(wait)} left. Another model keeps working.`,
