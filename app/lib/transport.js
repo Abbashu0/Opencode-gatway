@@ -864,22 +864,7 @@ function createTransport(options) {
    * still works through acquire().
    */
   async function bindChannel(job){
-    // A retry after a refusal/limit must not land back on a lane this same
-    // request already tried: with one lane open, pick() otherwise returns
-    // the same lane forever and no strike ever accumulates. Force a fresh
-    // acquire that excludes tried lanes whenever the current lease is gone.
-    if(job.channelLease){
-      if(channels.rebind) return await channels.rebind(job.channelLease, job);
-      const lease = await channels.acquire();
-      channels.recordCall?.(lease.id);
-      return lease;
-    }
-    const tried = job.triedLanes;
-    if(channels.acquireExcluding && tried && tried.size){
-      try{ return await channels.acquireExcluding(tried, job); }
-      catch(e){ if(e?.type!=='channels_exhausted') throw e; /* fall through to normal pick */ }
-    }
-    const lease = channels.rebind ? await channels.rebind(null, job) : await channels.acquire();
+    const lease = channels.rebind ? await channels.rebind(job.channelLease, job) : await channels.acquire();
     if(!channels.rebind) channels.recordCall?.(lease.id);
     return lease;
   }
@@ -968,30 +953,15 @@ function createTransport(options) {
           const check=known?'quota':(quotaProbe?await quotaProbe({job,proxy:job.channelLease.proxy}):await probeFreeLane(job,job.channelLease.proxy));
           if(job.closed)return;
           if(check==='quota'){
-            const previous=job.channelLease;job.triedLanes.add(previous.id);channels.markLimited(previous.id,job.error.retryAfter,'provider_limit_confirmed_by_cli',job.error.retryAfterEstimated);gate?.limited(previous.id);
+            const previous=job.channelLease;channels.markLimited(previous.id,job.error.retryAfter,'provider_limit_confirmed_by_cli',job.error.retryAfterEstimated);gate?.limited(previous.id);
             if(job.channelAttempts<channelRetries){channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Confirmed channel limit; retrying safely before response');void spawnChild(job);return;}
             job.error=failure(429,'channels_retry_exhausted','Several channels reported limits. Retry later; the next request can use another available channel.',{retryAfter:job.error.retryAfter});
           }
-          if(check==='available'){
-            // The probe is a tiny "Reply with exactly OK" turn: it passes on
-            // almost any remaining budget, so one pass cannot prove the lane
-            // accepts this (large) client turn — it only proves the lane is
-            // not globally exhausted. Treat a refusal as evidence against
-            // this lane for large turns: record the lane as tried by this
-            // request, retry on a different lane, and pause the lane briefly
-            // (120 s, longer if upstream gave a reset time) so other clients
-            // stop landing on it. Two refusals of this same client turn on
-            // two different lanes end the turn as request_shape_refused.
-            const laneId=job.channelLease.id;
-            job.triedLanes.add(laneId);
-            const secs=Number(job.error.retryAfter);
-            const pauseSecs=Number.isFinite(secs)&&secs>0?Math.min(secs,86400):120;
-            channels.markLimited?.(laneId,pauseSecs,'shape_refusal',!(Number.isFinite(secs)&&secs>0));
-            gate?.limited(laneId);
-            job.shapeStrikes=(job.shapeStrikes||0)+1;
-            if(job.channelAttempts<channelRetries&&job.shapeStrikes<2){const previous=job.channelLease;channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Request refused on lane '+laneId+' but probe passed; paused lane and trying another lane');void spawnChild(job);return;}
-            job.error=failure(503,'request_shape_refused','The adapter request was refused on this channel (small probe passed) and on a retry channel; the lanes were paused briefly. Start a new conversation or wait, then retry.',{retryAfter:Math.min(pauseSecs,300)});
-          }
+          // The probe passed, so the lane is not spent: OpenCode refused this
+          // request itself. Measured 2026-12-27: a new session with ~25k input
+          // tokens passes and ~40k is refused, on unused lanes too. So no lane
+          // is marked or rotated, and the status is one clients do not retry.
+          if(check==='available')job.error=failure(413,'request_shape_refused','OpenCode\'s free tier refused this request although a small probe passed on the same channel. Large requests are refused on unused channels too, so retrying now will not help: compact the conversation or start a new one.');
           else if(check!=='quota')job.error=failure(503,'quota_unverified','OpenCode reported a limit, but it could not be distinguished from request eligibility or a network failure.');
         }catch(e){job.error=failure(503,'quota_unverified','Could not safely verify the provider limit.');}
       }
@@ -1063,8 +1033,6 @@ function createTransport(options) {
       channelLease: null,
       channelId: null,
       channelAttempts: 0,
-      triedLanes: new Set(),
-      shapeStrikes: 0,
       networkRetries: 0,
       searches: 0,
       everPublishedTool: false,
