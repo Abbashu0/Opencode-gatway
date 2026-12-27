@@ -294,6 +294,54 @@ test('a tool call is returned to the client and its result resumes the same chil
   }
 });
 
+test('a continuation with another tool list or model is answered in a new session', async () => {
+  const extra = { type: 'function', function: { name: 'load_skill', parameters: { type: 'object' } } };
+  for (const change of [{ tools: [tool, extra] }, { model: 'y-free' }]) {
+    const children = [];
+    let bridged;
+    const transport = createTransport({
+      ...config,
+      spawnImpl: (_exe, _args, options) => {
+        const index = children.length;
+        const child = fakeChild(async () => {
+          const headers = { authorization: 'Bearer ' + options.env.OC_ADAPTER_TOKEN, 'content-type': 'application/json' };
+          const bridge = await (await fetch(options.env.OC_ADAPTER_BRIDGE + '/config', { headers })).json();
+          if (index === 0) {
+            void fetch(options.env.OC_ADAPTER_BRIDGE + '/tool', {
+              method: 'POST', headers,
+              body: JSON.stringify({ id: 'call_1', wire: bridge.tools[0].wireName, input: { city: 'Baghdad' } }),
+            }).catch(() => {});
+            return;
+          }
+          bridged = bridge;
+          child.stdout.write(JSON.stringify({ type: 'text', part: { text: 'Done' } }) + '\n');
+          child.stdout.end();
+          child.emit('exit', 0);
+        });
+        children.push(child);
+        return child;
+      },
+    });
+    const h = await harness(transport);
+    try {
+      const messages = [{ role: 'user', content: 'Weather?' }];
+      let response = await post(h.base, { model: 'x-free', messages, tools: [tool] });
+      const reply = (await response.json()).choices[0].message;
+      messages.push(reply, { role: 'tool', tool_call_id: reply.tool_calls[0].id, content: '25 C' });
+      response = await post(h.base, { model: 'x-free', messages, tools: [tool], ...change });
+      const body = await response.json();
+      assert.equal(response.status, 200);
+      assert.equal(body.choices[0].message.content, 'Done');
+      assert.equal(children.length, 2);
+      assert.equal(children[0].killed, true);
+      assert.equal(bridged.messages.at(-1).content, '25 C');
+      assert.equal(bridged.tools.length, (change.tools || [tool]).length);
+    } finally {
+      h.close();
+    }
+  }
+});
+
 test('a tool call that streams arrives as streamed tool_call deltas', async () => {
   let starts = 0;
   const transport = createTransport({

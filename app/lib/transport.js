@@ -1077,19 +1077,28 @@ function createTransport(options) {
       });
     };
 
-    const toolResults = request.messages.filter(message => message.role === 'tool' && calls.has(message.tool_call_id));
+    let toolResults = request.messages.filter(message => message.role === 'tool' && calls.has(message.tool_call_id));
+    // A running child keeps the model and tools it started with. A client may change either between
+    // a tool call and its result, and the request already holds the whole conversation, so the old
+    // child is dropped and the request is answered in a new session like any new turn.
+    const owner = calls.get(toolResults[0]?.tool_call_id);
+    if (owner && !owner.closed && !owner.request && toolResults.every(message => calls.get(message.tool_call_id) === owner)) {
+      const nextTools = new Set(request.tools.map(tool => tool.wireName));
+      const changed = owner.model !== request.model ? 'model'
+        : nextTools.size !== owner.toolNames.size || [...nextTools].some(name => !owner.toolNames.has(name)) ? 'tool list' : null;
+      if (changed) {
+        log(`continuation starts a new session: the ${changed} changed`);
+        try { owner.child?.kill(); } catch {}
+        cleanup(owner);
+        toolResults = [];
+      }
+    }
     if (toolResults.length) {
       const owners = new Set(toolResults.map(message => calls.get(message.tool_call_id)));
       if (owners.size !== 1) throw failure(409, 'tool_session_mismatch', 'Tool results belong to different conversations.');
       const job = [...owners][0];
       if (job.closed) throw failure(410, 'tool_session_expired', 'The conversation that asked for this tool result has expired. Start a new turn.');
       if (job.request) throw failure(409, 'session_busy', 'This conversation is already waiting for a response.');
-      if (job.model !== request.model) throw failure(409, 'model_mismatch', 'A tool continuation must use the model that produced the call.');
-      const nextTools = new Set(request.tools.map(tool => tool.wireName));
-      if (nextTools.size !== job.toolNames.size || [...nextTools].some(name => !job.toolNames.has(name))) {
-        throw failure(409, 'tools_changed',
-          'The tool list of a continuation must match the one that produced the call: a running turn cannot register new tools. Start a new conversation to change tools.');
-      }
       const announced = [...job.pending.values()].filter(call => call.announced);
       const byId = new Map(toolResults.map(message => [message.tool_call_id, message]));
       if (!announced.length || announced.some(call => !byId.has(call.id))) {
