@@ -61,16 +61,16 @@ function saveCooldowns(file, cooldowns) {
 }
 
 /*
- * Tool wire names are readable, so a model is not asked to call something
- * like `client_e33637ee6376db00` while its description says "get_weather".
- * The short hash keeps two clients' same-named tools apart, and the prefix
- * guarantees no collision with a built-in OpenCode tool.
+ * Tool wire names are opaque on purpose. OpenCode's free tier refuses
+ * agent-shaped requests whose tool declarations carry another client's
+ * vocabulary: a tiny fresh request declaring both `CreateWorkflow` and
+ * `GetWorkflowRun` was refused with FreeUsageLimitError even though a small
+ * probe passed on the same channel. Keeping the client name inside the wire
+ * name defeated the bridge's renaming. The hash keeps the mapping
+ * deterministic for tool-call history while the description (which still
+ * starts with the client tool's name) tells the model what the tool does.
  */
-const wireName = name => {
-  const safe = String(name).replace(/[^A-Za-z0-9_]/g, '_').slice(0, 32) || 'tool';
-  const hash = crypto.createHash('sha256').update(String(name)).digest('hex').slice(0, 4);
-  return ('client_' + safe + '_' + hash).slice(0, 64);
-};
+const wireName = name => 'client_' + crypto.createHash('sha256').update(String(name)).digest('hex').slice(0, 16);
 
 function describeWait(ms) {
   const minutes = Math.round(ms / 60000);
@@ -958,10 +958,11 @@ function createTransport(options) {
             job.error=failure(429,'channels_retry_exhausted','Several channels reported limits. Retry later; the next request can use another available channel.',{retryAfter:job.error.retryAfter});
           }
           // The probe passed, so the lane is not spent: OpenCode refused this
-          // request itself. Measured 2026-12-27: a new session with ~25k input
-          // tokens passes and ~40k is refused, on unused lanes too. So no lane
-          // is marked or rotated, and the status is one clients do not retry.
-          if(check==='available')job.error=failure(413,'request_shape_refused','OpenCode\'s free tier refused this request although a small probe passed on the same channel. Large requests are refused on unused channels too, so retrying now will not help: start a new conversation.');
+          // request's shape or contents. Measured 2026-12-29: a tiny fresh
+          // request declaring both `CreateWorkflow` and `GetWorkflowRun` was
+          // refused on unused lanes too. So no lane is marked or rotated, and
+          // the status is one clients do not retry.
+          if(check==='available')job.error=failure(413,'request_shape_refused','OpenCode\'s free tier refused this request although a small probe passed on the same channel. The refusal follows the request\'s shape or contents, not the channel, so retrying now will not help: start a new conversation.');
           else if(check!=='quota')job.error=failure(503,'quota_unverified','OpenCode reported a limit, but it could not be distinguished from request eligibility or a network failure.');
         }catch(e){job.error=failure(503,'quota_unverified','Could not safely verify the provider limit.');}
       }

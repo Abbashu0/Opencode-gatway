@@ -119,8 +119,27 @@ test('validation maps the request the way the bridge expects', () => {
   assert.equal(request.options.temperature, 0.2);
   assert.equal(request.options.topP, 0.9);
   assert.equal(request.options.maxTokens, 100);
-  assert.match(request.tools[0].wireName, /^client_get_weather_[0-9a-f]{4}$/);
+  assert.match(request.tools[0].wireName, /^client_[0-9a-f]{16}$/);
   assert.equal(request.tools[0].clientName, 'get_weather');
+});
+
+test('tool wire names carry no client vocabulary', () => {
+  const names = ['CreateWorkflow', 'GetWorkflowRun', 'get_weather'];
+  const request = validate({
+    model: 'x-free',
+    messages: [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'CreateWorkflow', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'call_1', content: 'ok' },
+    ],
+    tools: names.map(name => ({ type: 'function', function: { name, parameters: { type: 'object' } } })),
+  });
+  for (const tool of request.tools) {
+    assert.match(tool.wireName, /^client_[0-9a-f]{16}$/);
+    for (const name of names) assert.ok(!tool.wireName.includes(name), `${tool.wireName} must not expose ${name}`);
+  }
+  assert.equal(new Set(request.tools.map(tool => tool.wireName)).size, names.length);
+  assert.equal(request.aliases.find(alias => alias.clientName === 'CreateWorkflow').wireName, request.tools[0].wireName);
 });
 
 test('image content survives user and tool messages and invalid images fail explicitly', () => {
