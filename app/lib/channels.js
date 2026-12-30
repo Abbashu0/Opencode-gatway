@@ -82,7 +82,8 @@ class ChannelManager{
   while(this.active.length>this.target){let drop=this.active.length-1;for(let i=this.active.length-1;i>=0;i--)if((this.refs.get(this.active[i])||0)<(this.refs.get(this.active[drop])||0))drop=i;this.active.splice(drop,1)}
  }
  setTarget(n){this.target=this.clamp(n);this.fill();this.gate?.wake?.();return this.target}
- load(){this.fill();return this.active.map(id=>({id,refs:this.refs.get(id)||0}))}
+ // `skip` holds the lanes that refused this conversation; when it covers the open set the turn borrows the next unlimited lane.
+ load(skip){this.fill();let ids=this.active.filter(id=>!skip?.has(id));if(skip&&!ids.length)for(let i=0;i<this.total&&!ids.length;i++){const id=(this.baseIndex+i)%this.total;if(!skip.has(id)&&!this.isLimited(id))ids=[id]}return ids.map(id=>({id,refs:this.refs.get(id)||0}))}
  snapshot(){this.fill();let now=Date.now(),day=new Date(now).toISOString().slice(0,10),rows=[],metrics=this.metrics(),jobs=0;for(const n of this.refs.values())jobs+=n;for(let i=0;i<this.total;i++){let x=this.states[i]||{},blocked=Number(x.blockedUntil)>now,attempts=x.utcDay===day?x.attempts||0:0;const metric=metrics[i]||{};rows.push({calls:metric.calls||0,totalTokens:metric.tokens||0,usageReported:metric.reported||0,usageMissing:metric.missing||0,id:i,label:'CH-'+String(i+1).padStart(3,'0'),subnet:this.prefix.parts.slice(0,3).join(':')+':'+(this.prefix.base+i).toString(16)+'::/64',state:blocked?'limited':this.active.includes(i)?'active':attempts?'used':'untried',jobs:this.refs.get(i)||0,attempts,blockedUntil:blocked?x.blockedUntil:null,retryEstimated:blocked?!!x.retryEstimated:false,reason:blocked?x.reason:null,lastUsed:x.lastUsed||null})}return {enabled:true,total:this.total,used:rows.filter(x=>x.attempts).length,limited:rows.filter(x=>x.blockedUntil).length,untried:rows.filter(x=>!x.attempts).length,current:this.active[0]??null,active:this.active.slice(),target:this.target,maxActive:this.maxActive,activeJobs:jobs,online:!!this.tunnel&&!this.issue&&this.active.length>0,problem:this.issue,rows};}
  async start(){return this.ensure()}
  async ensure(){
@@ -119,7 +120,7 @@ class ChannelManager{
    dropSockets:()=>proxy.drop()};
   this.leases.add(lease);return lease;
  }
- async pick(job){if(this.gate&&job)return this.gate.enter(job,()=>this.load());const list=this.load();if(!list.length)throw failure(429,'channels_exhausted','No channel is currently available; check reset times');return list.reduce((a,b)=>b.refs<a.refs?b:a).id}
+ async pick(job){if(this.gate&&job)return this.gate.enter(job,()=>this.load(job.refusedLanes));const list=this.load(job?.refusedLanes);if(!list.length)throw failure(429,'channels_exhausted','No channel is currently available; check reset times');return list.reduce((a,b)=>b.refs<a.refs?b:a).id}
  async acquire(options={}){await this.ensure();return this.lease(await this.pick(null),options)}
  /*
   * Every model turn is bound to the lane that actually carries it. A lease
