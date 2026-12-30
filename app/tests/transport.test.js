@@ -142,6 +142,44 @@ test('tool wire names carry no client vocabulary', () => {
   assert.equal(request.aliases.find(alias => alias.clientName === 'CreateWorkflow').wireName, request.tools[0].wireName);
 });
 
+test('every client tool carries its real name for the bridge contract', () => {
+  const request = validate({
+    model: 'x-free',
+    messages: [{ role: 'user', content: 'hi' }],
+    tools: [
+      { type: 'function', function: { name: 'EnterPlanMode', description: 'Enter plan mode', parameters: { type: 'object' } } },
+      { type: 'function', function: { name: 'ExitPlanMode', description: 'Exit plan mode', parameters: { type: 'object' } } },
+      { type: 'function', function: { name: 'read_file', description: 'Read a file', parameters: { type: 'object' } } },
+    ],
+  });
+  for (const tool of request.tools) {
+    assert.equal(typeof tool.clientName, 'string');
+    assert.ok(tool.clientName.length > 0);
+    assert.match(tool.wireName, /^client_[0-9a-f]{16}$/);
+    assert.ok(!tool.wireName.includes(tool.clientName));
+    assert.ok(tool.description.startsWith(tool.clientName + ':'));
+  }
+  assert.deepEqual(request.tools.map(tool => tool.clientName), ['EnterPlanMode', 'ExitPlanMode', 'read_file']);
+});
+
+test('bridge contract maps each wire name to its client name and forbids placeholder retries', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const plugin = fs.readFileSync(path.join(__dirname, '..', 'runtime', '.opencode', 'plugins', 'client-tools.js'), 'utf8');
+  assert.match(plugin, /tool\.wireName \+ ' = ' \+ tool\.clientName/);
+  assert.match(plugin, /Tool name map/);
+  assert.match(plugin, /do not call the same tool again with placeholder arguments/);
+  assert.match(plugin, /Never invent argument values/);
+});
+
+test('dropping an orphan tool result cannot fake a matched pair', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const plugin = fs.readFileSync(path.join(__dirname, '..', 'runtime', '.opencode', 'plugins', 'client-tools.js'), 'utf8');
+  assert.match(plugin, /if \(!name\) continue;/);
+  assert.doesNotMatch(plugin, /Unknown tool result in the conversation/);
+});
+
 test('image content survives user and tool messages and invalid images fail explicitly', () => {
   const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } };
   const messages = [
@@ -727,4 +765,14 @@ test('OPENCODE_DEBUG_HISTORY writes content-free request and response lines, and
   }
   assert.equal(fs.existsSync(off), false, 'nothing is written when the variable is unset');
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the search tail keeps each result with its call', () => {
+  const plugin = require('node:fs').readFileSync(path.join(__dirname, '..', 'runtime', '.opencode', 'plugins', 'client-tools.js'), 'utf8');
+  const source = plugin.slice(plugin.indexOf('const partTool'), plugin.indexOf('const RELAYED'));
+  const searchTail = new Function('SEARCH_TOOL', source + 'return searchTail;')('gateway_web_search');
+  const call = { role: 'assistant', content: [{ type: 'tool-call', id: 'call_s', name: 'gateway_web_search' }] };
+  const result = { role: 'tool', content: [{ type: 'tool-result', id: 'call_s', name: 'gateway_web_search' }] };
+  assert.deepEqual(searchTail([call, result]), [call, result]);
+  assert.deepEqual(searchTail([call, result, result]), [call, result]);
 });
