@@ -971,7 +971,7 @@ function createTransport(options) {
           // both `CreateWorkflow` and `GetWorkflowRun` was refused on unused
           // lanes too, so exhausting the attempts still reaches 413 there.
           if(check==='available'){
-            if(job.channelAttempts<channelRetries){channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Probe passed but request was refused; rotating lane before response');void spawnChild(job);return;}
+            if(job.channelAttempts<channelRetries){(job.refusedLanes||=new Set()).add(previous.id);gate?.done(job);channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Probe passed but request was refused; rotating lane before response');void spawnChild(job);return;}
             job.error=failure(413,'request_shape_refused','OpenCode\'s free tier refused this request on every available channel although a small probe passed on the same channels. The refusal follows the request\'s shape or contents, not the channel, so retrying now on the same conversation will not help: start a new conversation.');
           }
           else if(check!=='quota')job.error=failure(503,'quota_unverified','OpenCode reported a limit, but it could not be distinguished from request eligibility or a network failure.');

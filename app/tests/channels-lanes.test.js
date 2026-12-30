@@ -15,3 +15,36 @@ test('leases spread over the open lanes and stay pinned; a limited lane is repla
 test('the open lane count changes at runtime within 1..50 and keeps the busier lanes on decrease',async()=>{const {dir,m}=make(1);try{await m.start();assert.deepEqual(m.active,[0]);assert.equal(m.setTarget(4),4);assert.deepEqual(m.active,[0,1,2,3]);const l=await m.lease(3);assert.equal(m.setTarget(2),2);assert(m.active.includes(3));assert.equal(m.active.length,2);assert.equal(m.setTarget(99),8);assert.equal(m.setTarget(0),1);l.release()}finally{await m.close();cleanup(dir)}});
 
 test('with the gate, a burst gives one canary per lane, then fills proven lanes',async()=>{const {dir,m}=make(2);try{await m.start();m.gate=createLaneGate({pollMs:5});const jobs=[0,1,2,3].map(i=>({token:'t'+i,closed:false,channelId:null}));const first=await m.rebind(null,jobs[0]),second=await m.rebind(null,jobs[1]);assert.notEqual(first.id,second.id);let third=null;const p=m.rebind(null,jobs[2]).then(l=>{third=l});await new Promise(r=>setTimeout(r,30));assert.equal(third,null);jobs[0].channelId=first.id;m.gate.output(jobs[0]);await p;assert.equal(third.id,first.id);for(const l of [first,second,third])l.release()}finally{await m.close();cleanup(dir)}});
+
+test('a turn refused although the probe passes moves to another lane and marks nothing', async () => {
+  const { PassThrough, Writable } = require('node:stream');
+  const { createTransport } = require('../lib/transport');
+  const { dir, m } = make(1);
+  const used = [], logs = [], log = line => logs.push(line);
+  const t = createTransport({
+    runtimeDir: path.resolve(__dirname, '..', 'runtime'), executable: 'opencode', channels: m, channelRetries: 3, log,
+    quotaProbe: async () => 'available', laneGate: createLaneGate({ canaryMs: 1500, pollMs: 50, log }),
+    spawnImpl: (_exe, _args, options) => {
+      used.push([...m.refs.keys()].join());
+      const refuse = used.length < 3;
+      const child = new EventEmitter();
+      child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.kill = () => true;
+      child.stdin = new Writable({ write(_c, _e, done) { done(); }, final(done) { done(); setImmediate(async () => {
+        await fetch(options.env.OC_ADAPTER_BRIDGE + '/config', { headers: { authorization: 'Bearer ' + options.env.OC_ADAPTER_TOKEN } });
+        child.stdout.write(JSON.stringify(refuse ? { type: 'error', error: { type: 'provider.free-limit' } } : { type: 'text', part: { text: 'OK' } }) + '\n');
+        child.emit('exit', refuse ? 1 : 0);
+      }); } });
+      return child;
+    },
+  });
+  const res = Object.assign(new EventEmitter(), { writeHead() { this.headersSent = true; }, write() { return true; }, end() { this.writableEnded = true; } });
+  try {
+    await m.start();
+    const result = await t.complete({ model: 'x-free', providerID: 'opencode', modelID: 'x-free', messages: [{ role: 'user', content: 'hi' }] }, res, 'test');
+    assert.equal(result.status, 200);
+    assert.deepEqual(used, ['0', '1', '2'], 'each retry uses a lane that has not refused this turn');
+    assert.equal(m.snapshot().limited, 0);
+    assert.deepEqual(m.active, [0]);
+    assert.ok(!logs.some(line => line.includes('canary showed no output')), 'a retry never waits on its own canary');
+  } finally { t.close(); await m.close(); cleanup(dir); }
+});
