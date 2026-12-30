@@ -128,7 +128,8 @@ class ChannelManager{
   * is counted on the lane it runs on.
   */
  async rebind(lease,job=null){await this.ensure();if(lease&&!this.isLimited(lease.id)){this.recordCall(lease.id);return lease}const id=await this.pick(job);try{if(lease)lease.move(id);else lease=await this.lease(id)}finally{this.gate?.bound?.(job)}this.recordCall(lease.id);return lease}
- markLimited(id,retryAfter,reason='provider_limit',retryEstimated=false){const x=this.states[id]||(this.states[id]={});const sec=Number(retryAfter);x.blockedUntil=Date.now()+(Number.isFinite(sec)&&sec>0?Math.min(sec,7*86400)*1000:300000);x.reason=reason;x.retryEstimated=!!retryEstimated;this.save();this.fill();this.gate?.wake?.()}
+ // A confirmed free limit lasts the UTC day although OpenCode asks for about an hour (measured 2026-12-30): closed until 00:15 UTC.
+ markLimited(id,retryAfter,reason='provider_limit',retryEstimated=false){const x=this.states[id]||(this.states[id]={});const sec=Number(retryAfter),now=Date.now();let until=now+(Number.isFinite(sec)&&sec>0?Math.min(sec,7*86400)*1000:300000);if(reason==='provider_limit_confirmed_by_cli'){const reset=(Math.floor((now-900000)/86400000)+1)*86400000+900000;if(reset>until){until=reset;retryEstimated=true}}x.blockedUntil=until;x.reason=reason;x.retryEstimated=!!retryEstimated;this.save();this.fill();this.gate?.wake?.()}
  async stopTunnel(){const c=this.tunnel;this.tunnel=null;for(const l of this.leases)l.dropSockets();if(!c)return;await new Promise(resolve=>{if(c.child.exitCode!==null&&c.child.exitCode!==undefined)return resolve();const timer=setTimeout(resolve,5000);c.child.once('exit',()=>{clearTimeout(timer);resolve()});try{c.child.stdin.end('stop')}catch{clearTimeout(timer);resolve()}});if(c.child.exitCode===null){this.issue='Tunnel worker did not stop cleanly';this.log(this.issue);}}
  async close(){this.closed=true;if(this.starting)try{await this.starting}catch{}await this.stopTunnel();for(const l of [...this.leases])l.release()}
 }

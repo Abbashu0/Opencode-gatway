@@ -85,7 +85,9 @@ channels use `./setup-route64.command --check` or `--disable`; stop first.
   conversations go to the least loaded lane. A lane that has not served yet
   admits one turn first; a refused lane leaves the open set and the next
   unlimited lane replaces it, with no cooling pause. A limited lane is replaced
-  without restarting the tunnel.
+  without restarting the tunnel. A lane whose free limit is confirmed stays
+  closed until 00:15 UTC (shown with `~`), because OpenCode's one-hour retry
+  time does not reopen it.
 - `start.command` runs `app/supervisor.js`, which restarts the gateway after an
   unexpected exit and logs the exit code in `app/data/adapter.log`. A stop from
   `stop.command` or the power button is never undone.
