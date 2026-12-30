@@ -952,17 +952,28 @@ function createTransport(options) {
           const known=channels.isLimited?.(job.channelLease.id)===true;
           const check=known?'quota':(quotaProbe?await quotaProbe({job,proxy:job.channelLease.proxy}):await probeFreeLane(job,job.channelLease.proxy));
           if(job.closed)return;
+          const previous=job.channelLease;
           if(check==='quota'){
-            const previous=job.channelLease;channels.markLimited(previous.id,job.error.retryAfter,'provider_limit_confirmed_by_cli',job.error.retryAfterEstimated);gate?.limited(previous.id);
+            channels.markLimited(previous.id,job.error.retryAfter,'provider_limit_confirmed_by_cli',job.error.retryAfterEstimated);gate?.limited(previous.id);
             if(job.channelAttempts<channelRetries){channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Confirmed channel limit; retrying safely before response');void spawnChild(job);return;}
             job.error=failure(429,'channels_retry_exhausted','Several channels reported limits. Retry later; the next request can use another available channel.',{retryAfter:job.error.retryAfter});
           }
-          // The probe passed, so the lane is not spent: OpenCode refused this
-          // request's shape or contents. Measured 2026-12-29: a tiny fresh
-          // request declaring both `CreateWorkflow` and `GetWorkflowRun` was
-          // refused on unused lanes too. So no lane is marked or rotated, and
-          // the status is one clients do not retry.
-          if(check==='available')job.error=failure(413,'request_shape_refused','OpenCode\'s free tier refused this request although a small probe passed on the same channel. The refusal follows the request\'s shape or contents, not the channel, so retrying now will not help: start a new conversation.');
+          // The probe passed, so this lane answered a fresh CLI request. A
+          // small probe passing does NOT prove the lane is unspent: measured
+          // 2026-12-30, when the lane gate was re-opening CH-007/008/011 the
+          // adapter answered 413 request_shape_refused while that same lane
+          // served output seconds later, and adapter.log held 506 real
+          // FreeUsageLimitError quota events against zero 413s. Treat a
+          // passing probe as "not confirmed spent", rotate to another lane,
+          // and only classify as shape-refused once the channel attempts run
+          // out — by then the request demonstrably follows the shape, not
+          // the lane. Measured 2026-12-29: a tiny fresh request declaring
+          // both `CreateWorkflow` and `GetWorkflowRun` was refused on unused
+          // lanes too, so exhausting the attempts still reaches 413 there.
+          if(check==='available'){
+            if(job.channelAttempts<channelRetries){channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Probe passed but request was refused; rotating lane before response');void spawnChild(job);return;}
+            job.error=failure(413,'request_shape_refused','OpenCode\'s free tier refused this request on every available channel although a small probe passed on the same channels. The refusal follows the request\'s shape or contents, not the channel, so retrying now on the same conversation will not help: start a new conversation.');
+          }
           else if(check!=='quota')job.error=failure(503,'quota_unverified','OpenCode reported a limit, but it could not be distinguished from request eligibility or a network failure.');
         }catch(e){job.error=failure(503,'quota_unverified','Could not safely verify the provider limit.');}
       }
