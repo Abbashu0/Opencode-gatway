@@ -1,5 +1,5 @@
 {
-  "asOf": "2026-12-09",
+  "asOf": "2026-12-31",
   "unit": "USD per 1 million tokens: [uncached input, cached input, output]",
   "fx": {
     "CNYperUSD": 6.7118,
@@ -656,6 +656,28 @@
       "source": "https://dev.meta.ai/docs/pricing-rate-limits",
       "note": "Muse Ember 1.1 standard list-price comparison; actual provider may be free during promotion.",
       "validFrom": "2026-12-08"
+    },
+    "longcat-2.5": {
+      "rates": [
+        [
+          0.3,
+          0.006,
+          1.2
+        ]
+      ],
+      "source": "https://longcat.chat/platform/docs/",
+      "note": "Meituan LongCat official API list price (longcat provider, models.dev api.json cost); image/video input not separately metered."
+    },
+    "inkling-2-small": {
+      "rates": [
+        [
+          0.3,
+          0.03,
+          1
+        ]
+      ],
+      "source": "https://tinker-docs.thinkingmachines.ai/tinker/models/models_and_pricing/",
+      "note": "Thinking Machines Tinker published paid reference for Inkling 2 Small (models.dev api.json cost, most listings converge here); not a free OpenCode charge."
     }
   },
   "unpriced": {
@@ -682,6 +704,12 @@
     },
     "tinsel-alpha-free": {
       "reason": "Stealth model: the exact underlying model and paid reference price are not verified."
+    },
+    "flint-v1.1-free": {
+      "reason": "Free-only listing: every catalogue entry is $0 (opencode, openrouter, kilo, vercel); no paid reference price found. Distinct from flint-40b-free which aliases to flint."
+    },
+    "crux-alpha-free": {
+      "reason": "Stealth model: underlying model not verified; only a free listing exists (opencode $0). No paid reference price to estimate from."
     }
   },
   "aliases": {
@@ -696,7 +724,9 @@
     "iceman-free": "iceman",
     "tidepool-alpha-free": "tidepool-alpha",
     "subq-savant-1.4-free": "subq-savant-1.4",
-    "muse-ember-1.1-free": "muse-ember-1.1"
+    "muse-ember-1.1-free": "muse-ember-1.1",
+    "longcat-2.5-free": "longcat-2.5",
+    "inkling-2-small-free": "inkling-2-small"
   },
   "usage": "Reference list price of the model family, in USD per 1M tokens. The free lane bills nothing; this is an estimate of what the same consumption would cost at the provider's published rates. Add an entry to models, or an alias, to price another model."
 }

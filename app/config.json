@@ -128,8 +128,24 @@
       "id": "inkling-2-small-free",
       "context": 1048576,
       "tools": true,
-      "output": 131072,
+      "output": 262144,
       "vision": true
+    },
+    {
+      "id": "crux-alpha-free",
+      "context": 1048576,
+      "tools": true,
+      "output": 131072,
+      "vision": true,
+      "name": "Crux-Alpha Free",
+      "variants": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
     },
     {
       "id": "seaglass-alpha-free",
