@@ -13,10 +13,12 @@ test('live free aliases map to documented reference prices, not actual charges',
  };
  for(const [id,rates] of Object.entries(expected))assert.deepEqual(requestRates(id,1000,now),rates,id);
  assert.equal(referenceId('subq-savant-1.4-free'),'subq-savant-1.4');
- assert.equal(catalog.asOf,'2026-12-09');
+ assert.equal(catalog.asOf,'2026-12-31');
 });
 test('stealth and unverified models remain unpriced',()=>{
- for(const id of ['big-pickle','flint-40b-free','iceman-free','tidepool-alpha-free','seaglass-alpha-free','tinsel-alpha-free'])assert.equal(requestCostNano(id,{prompt:100,completion:10,cached:0},now),null,id);
+ for(const id of ['big-pickle','flint-40b-free','iceman-free','tidepool-alpha-free','seaglass-alpha-free','tinsel-alpha-free','flint-v1.1-free','crux-alpha-free'])assert.equal(requestCostNano(id,{prompt:100,completion:10,cached:0},now),null,id);
+ assert.deepEqual(requestRates('longcat-2.5-free',1000,now),[.3,.006,1.2]);
+ assert.deepEqual(requestRates('inkling-2-small-free',1000,now),[.3,.03,1]);
 });
 test('Google price changes preserve the prior rate and the uncertain boundary',()=>{
  assert.deepEqual(requestRates('gemini-4-carbon',100,Date.parse('2026-11-30T12:00:00Z')),[2,.1,10]);
