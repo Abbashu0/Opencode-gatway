@@ -233,6 +233,37 @@ test('a cached prompt is reported as the context the model saw, not the uncached
   }
 });
 
+test('a step reported by the plugin event and by the CLI stdout line is counted once', async () => {
+  const transport = createTransport({
+    ...config,
+    spawnImpl: (_exe, _args, options) => fakeChild(async child => {
+      const headers = { authorization: 'Bearer ' + options.env.OC_ADAPTER_TOKEN, 'content-type': 'application/json' };
+      await fetch(options.env.OC_ADAPTER_BRIDGE + '/config', { headers });
+      // The plugin relays the same step over /event; onEvent() must not merge
+      // tokens a second time (measured 2026-12-31: a 3-step tool exchange
+      // reported completion 44/66/154 instead of the real 22/33/44).
+      await fetch(options.env.OC_ADAPTER_BRIDGE + '/event', {
+        method: 'POST', headers,
+        body: JSON.stringify({ type: 'session.step.ended', data: { reason: 'stop', tokens: { input: 10, output: 5 } } }),
+      });
+      child.stdout.write(JSON.stringify({ type: 'step_finish', part: { reason: 'stop', tokens: { input: 10, output: 5 } } }) + '\n');
+      child.stdout.write(JSON.stringify({ type: 'text', part: { text: 'ok' } }) + '\n');
+      child.stdout.end();
+      child.emit('exit', 0);
+    }),
+  });
+  const h = await harness(transport);
+  try {
+    const response = await post(h.base, { model: 'x-free', messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.usage.prompt_tokens, 10, 'not double-counted with the relayed plugin event');
+    assert.equal(body.usage.completion_tokens, 5, 'not double-counted with the relayed plugin event');
+  } finally {
+    h.close();
+  }
+});
+
 /* -------------------------------------------------------------- transport */
 
 test('a streamed turn is real SSE with deltas, a finish reason and [DONE]', async () => {
