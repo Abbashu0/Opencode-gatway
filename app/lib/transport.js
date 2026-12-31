@@ -687,9 +687,13 @@ function createTransport(options) {
         emit(job, 'reasoning', typeof data.delta === 'string' ? data.delta : '');
         break;
       case 'session.step.ended': {
+        // Tokens are merged once, from the CLI's own --format json step_finish
+        // line in handleStdout(). The plugin relays the same step completion
+        // here too; merging tokens from both doubled every completion count
+        // (measured 2026-12-31: a 3-step tool exchange reported completion
+        // 44/66/154 instead of the real 22/33/44). finishReason still comes
+        // from whichever side reports it first.
         if (typeof data.reason === 'string' && data.reason) job.finishReason = data.reason === 'stop' ? 'stop' : data.reason;
-        const tokens = data.tokens || data.usage;
-        if (isObject(tokens)) job.tokens = mergeTokens(job.tokens, tokens);
         break;
       }
       case 'session.usage.updated':
