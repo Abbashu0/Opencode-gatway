@@ -11,7 +11,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { PassThrough, Writable } = require('node:stream');
-const { createTransport, validate } = require('../lib/transport');
+const { createTransport, validate, localSessionTitle } = require('../lib/transport');
 const { normalizeUsage } = require('../lib/telemetry');
 
 /* --------------------------------------------------------------- fixtures */
@@ -121,6 +121,38 @@ test('validation maps the request the way the bridge expects', () => {
   assert.equal(request.options.maxTokens, 100);
   assert.match(request.tools[0].wireName, /^client_[0-9a-f]{16}$/);
   assert.equal(request.tools[0].clientName, 'get_weather');
+});
+
+const titleMessages = subject => ([
+  { role: 'system', content: 'You name conversations so the user can find them later in a list of past sessions.\n\nReply with only the title.' },
+  { role: 'user', content: `Here is the first message of the conversation:\n\n<message>\n${subject}\n</message>\n\nReply with only the title.` },
+]);
+
+test('session title requests are answered locally without spawning a child', async () => {
+  assert.equal(localSessionTitle(titleMessages('What is the weather tool for?')), 'What is the weather tool');
+  assert.equal(localSessionTitle([{ role: 'user', content: 'hi' }]), null);
+  assert.equal(localSessionTitle([
+    { role: 'system', content: 'You name conversations so the user can find them later in a list of past sessions.' },
+    { role: 'user', content: 'Reply with only the title.' },
+  ]), null);
+  let spawned = 0;
+  const transport = createTransport({
+    ...config,
+    spawnImpl: () => { spawned++; return fakeChild(async () => {}); },
+  });
+  const h = await harness(transport);
+  try {
+    const stream = await fetch(h.base, { method: 'POST', body: JSON.stringify({ model: 'x-free', stream: true, stream_options: { include_usage: true }, messages: titleMessages('Fix the login timeout bug') }) });
+    assert.equal(stream.status, 200);
+    const text = await stream.text();
+    assert.match(text, /Fix the login timeout bug/);
+    assert.match(text, /\[DONE\]/);
+    const plain = await fetch(h.base, { method: 'POST', body: JSON.stringify({ model: 'x-free', messages: titleMessages('hello world') }) });
+    assert.equal(plain.status, 200);
+    const json = await plain.json();
+    assert.equal(json.choices[0].message.content, 'Hello world');
+    assert.equal(spawned, 0);
+  } finally { h.close(); }
 });
 
 test('tool wire names carry no client vocabulary', () => {

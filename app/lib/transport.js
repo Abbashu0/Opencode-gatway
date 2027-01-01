@@ -72,6 +72,38 @@ function saveCooldowns(file, cooldowns) {
  */
 const wireName = name => 'client_' + crypto.createHash('sha256').update(String(name)).digest('hex').slice(0, 16);
 
+const TITLE_SYSTEM_MARKER = 'You name conversations so the user can find them later in a list of past sessions.';
+const TITLE_USER_MARKER = 'Reply with only the title.';
+const TITLE_MESSAGE_MARKER = '<message>\n';
+
+function contentText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map(part => (typeof part?.text === 'string' ? part.text : '')).join('\n');
+  return '';
+}
+
+function titleSubject(text) {
+  const match = TITLE_MESSAGE_MARKER && text.split(TITLE_MESSAGE_MARKER)[1]?.split('\n</message>')[0];
+  return typeof match === 'string' && match.trim() ? match.trim() : text.trim();
+}
+
+function localSessionTitle(messages) {
+  if (!Array.isArray(messages) || messages.length !== 2) return null;
+  const [system, user] = messages;
+  if (system?.role !== 'system' || user?.role !== 'user') return null;
+  const systemText = contentText(system.content);
+  const userText = contentText(user.content);
+  if (!systemText.includes(TITLE_SYSTEM_MARKER) || !userText.includes(TITLE_USER_MARKER)) return null;
+  if (!userText.includes(TITLE_MESSAGE_MARKER)) return null;
+  const subject = titleSubject(userText).replace(/\s+/g, ' ').trim();
+  if (!subject) return 'New session';
+  const words = subject.split(/\s+/u).filter(Boolean).slice(0, 5);
+  let title = words.join(' ').replace(/[.\s]+$/u, '');
+  // Keep the casing of the user's own words; only ask for a usable short title.
+  title = title.charAt(0).toUpperCase() + title.slice(1);
+  return title ? title.slice(0, 80) : 'New session';
+}
+
 function describeWait(ms) {
   const minutes = Math.round(ms / 60000);
   if (minutes < 1) return `${Math.max(1, Math.round(ms / 1000))}s`;
@@ -480,12 +512,26 @@ function createTransport(options) {
     job.heartbeat = null;
   }
 
+  /*
+   * A lane is blamed for a refusal only when another lane then serves the same
+   * turn. A turn refused on both is at fault itself and marks neither.
+   */
+  function served(job) {
+    gate?.output(job);
+    const suspect = job.suspectLane;
+    if (suspect == null || job.channelId === suspect) return;
+    job.suspectLane = null;
+    job.refusedLanes = null;
+    channels.markLimited(suspect, 3600, 'refused_served_elsewhere', true);
+    gate?.limited(suspect);
+  }
+
   function emit(job, kind, text) {
     if (typeof text !== 'string' || !text) return;
     if (kind === 'text') job.text += text; else job.reasoning += text;
     if(job.text.length+job.reasoning.length>4*1024*1024){failJob(job,failure(502,'stream_buffer_overflow','The model output exceeded the bounded buffer.'));return;}
     if (kind === 'text') job.deltas++;
-    gate?.output(job);
+    served(job);
     if (!job.request || !job.request.stream) return;
     if (!ensureStream(job)) return;
     chunk(job, job.request, kind === 'text' ? { content: text } : { reasoning_content: text });
@@ -523,7 +569,7 @@ function createTransport(options) {
       request.resolve({ status: result.error.status || 502, ok: false, usage: result.usage || null, errorType: result.error.type });
       return;
     }
-    gate?.output(job);
+    served(job);
     const usage = openAiUsage(result.usage);
     if(job.channelId != null) channels?.recordUsage?.(job.channelId, usage?.total ?? null);
     if (request.stream) {
@@ -560,7 +606,7 @@ function createTransport(options) {
     if (job.closed || !job.request) return;
     const fresh = [...job.pending.values()].filter(call => !call.announced);
     if (!fresh.length) return;
-    gate?.output(job);
+    served(job);
     for (const call of fresh) call.announced = true;
     const callsOut = fresh.map(call => ({ id: call.id, name: call.name, arguments: JSON.stringify(call.input ?? {}) }));
     const request = job.request;
@@ -828,7 +874,7 @@ function createTransport(options) {
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'oc-adapter-quota-probe-'));
     const env={...process.env,HTTPS_PROXY:proxy,HTTP_PROXY:proxy,NO_PROXY:'127.0.0.1,localhost,::1',NO_COLOR:'1',OPENCODE_PERMISSION:JSON.stringify({'*':'deny',external_directory:'deny'})};
     for(const k of ['PWD','OLDPWD','INIT_CWD','OC_ADAPTER_BRIDGE','OC_ADAPTER_TOKEN','ALL_PROXY','https_proxy','http_proxy','all_proxy'])delete env[k];env.no_proxy=env.NO_PROXY;
-    const args=['run','--standalone','--archived','--format','json','--model',job.providerID+'/'+job.modelID,'Reply with exactly OK'];
+    const args=['run','--standalone','--archived','--title','gateway','--format','json','--model',job.providerID+'/'+job.modelID,'Reply with exactly OK'];
     return await new Promise(resolve=>{let settled=false,out='',child;const finish=v=>{if(settled)return;settled=true;clearTimeout(timer);resolve(v)};try{child=spawn(executable,args,{cwd:dir,env,windowsHide:true,stdio:['ignore','pipe','pipe']});job.probeChild=child;}catch{return resolve('unknown')}
       child.stdout.setEncoding('utf8');child.stdout.on('data',x=>{if(out.length<65536)out+=x.slice(0,65536-out.length)});child.stderr.resume();child.once('error',()=>finish('unknown'));child.once('exit',()=>{if(job.probeChild===child)job.probeChild=null;if(/FreeUsageLimitError|provider\.free-limit/i.test(out))finish('quota');else if(/"type"\s*:\s*"text"/.test(out))finish('available');else finish('unknown')});const timer=setTimeout(()=>{try{child.kill()}catch{}finish('unknown')},45000);timer.unref?.();
     });
@@ -887,7 +933,9 @@ function createTransport(options) {
      * those models the child therefore runs the built-in agent and the plugin
      * appends the client's instructions after the official prompt.
      */
-    const args = ['run', '--standalone', '--archived', '--format', 'json', '--model', modelRef];
+    // Without --title the CLI sends a second upstream request, through the same
+    // lane, just to name the session (the probe above does the same).
+    const args = ['run', '--standalone', '--archived', '--title', 'gateway', '--format', 'json', '--model', modelRef];
     if (job.modelVision) args.push('--file', path.join(runtimeDir, '.opencode', 'vision-seed.png'));
     if (!job.builtinAgent) args.push('--agent', agent);
     const permission = { '*': 'deny', external_directory: 'deny' };
@@ -962,21 +1010,13 @@ function createTransport(options) {
             if(job.channelAttempts<channelRetries){channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Confirmed channel limit; retrying safely before response');void spawnChild(job);return;}
             job.error=failure(429,'channels_retry_exhausted','Several channels reported limits. Retry later; the next request can use another available channel.',{retryAfter:job.error.retryAfter});
           }
-          // The probe passed, so this lane answered a fresh CLI request. A
-          // small probe passing does NOT prove the lane is unspent: measured
-          // 2026-12-30, when the lane gate was re-opening CH-007/008/011 the
-          // adapter answered 413 request_shape_refused while that same lane
-          // served output seconds later, and adapter.log held 506 real
-          // FreeUsageLimitError quota events against zero 413s. Treat a
-          // passing probe as "not confirmed spent", rotate to another lane,
-          // and only classify as shape-refused once the channel attempts run
-          // out — by then the request demonstrably follows the shape, not
-          // the lane. Measured 2026-12-29: a tiny fresh request declaring
-          // both `CreateWorkflow` and `GetWorkflowRun` was refused on unused
-          // lanes too, so exhausting the attempts still reaches 413 there.
+          // The probe passed: either this lane can no longer serve a request this
+          // large, or the request itself is refused. One other lane tells them
+          // apart (see served()). Never walk further: on 2027-01-01 a client's
+          // refused title requests crossed twenty lanes each.
           if(check==='available'){
-            if(job.channelAttempts<channelRetries){(job.refusedLanes||=new Set()).add(previous.id);gate?.done(job);channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Probe passed but request was refused; rotating lane before response');void spawnChild(job);return;}
-            job.error=failure(413,'request_shape_refused','OpenCode\'s free tier refused this request on every available channel although a small probe passed on the same channels. The refusal follows the request\'s shape or contents, not the channel, so retrying now on the same conversation will not help: start a new conversation.');
+            if(!job.refusedLanes&&job.channelAttempts<channelRetries){job.refusedLanes=new Set([previous.id]);job.suspectLane=previous.id;gate?.done(job);channels.recordUsage?.(job.channelId,null);previous.release();job.channelLease=null;job.channelId=null;job.channelAttempts++;job.error=null;job.configReady=false;job.parts='';job.text='';job.reasoning='';job.partReasoning='';job.tokens=null;job.finishReason=null;log('Probe passed but request was refused; trying one other lane');void spawnChild(job);return;}
+            job.error=failure(413,'request_shape_refused','OpenCode\'s free tier refused this request on two channels although a small probe passed on them. The refusal follows the request\'s shape or contents, not the channel, so retrying now on the same conversation will not help: start a new conversation.');
           }
           else if(check!=='quota')job.error=failure(503,'quota_unverified','OpenCode reported a limit, but it could not be distinguished from request eligibility or a network failure.');
         }catch(e){job.error=failure(503,'quota_unverified','Could not safely verify the provider limit.');}
@@ -1082,6 +1122,33 @@ function createTransport(options) {
 
   async function complete(body, res, requestId) {
     await ready;
+    const titleOnly = !(body.tools?.length) && localSessionTitle(body.messages);
+    if (titleOnly) {
+      const wantsStream = body.stream === true;
+      log(`local session title (${titleOnly.length} chars); no upstream request`);
+      if (wantsStream) {
+        const completionId = 'chatcmpl-' + crypto.randomBytes(12).toString('hex');
+        const created = Math.floor(Date.now() / 1000);
+        res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' });
+        res.write('data: ' + JSON.stringify({
+          id: completionId, object: 'chat.completion.chunk', created, model: body.model,
+          choices: [{ index: 0, delta: { role: 'assistant', content: titleOnly }, finish_reason: null }],
+        }) + '\n\n');
+        res.write('data: ' + JSON.stringify({
+          id: completionId, object: 'chat.completion.chunk', created, model: body.model,
+          choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+        }) + '\n\n');
+        res.end('data: [DONE]\n\n');
+      } else {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(JSON.stringify({
+          id: 'chatcmpl-' + crypto.randomBytes(12).toString('hex'), object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: body.model,
+          choices: [{ index: 0, message: { role: 'assistant', content: titleOnly }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 0 } },
+        }));
+      }
+      return { status: 200, ok: true, usage: { prompt: 0, completion: 0, total: 0 }, finishReason: 'stop' };
+    }
     const request = validate(body);
     // OPENCODE_DEBUG_HISTORY: content-free shape of each request and its usage.
     const traced = (job, routed, waiting) => {
@@ -1129,6 +1196,8 @@ function createTransport(options) {
       job.lastRequest = nextRequest;
       job.waiting = false;
       job.searches = 0;
+      job.refusedLanes = null;
+      job.suspectLane = null;
       job.text = '';
       job.reasoning = '';
       job.parts = '';
@@ -1208,4 +1277,4 @@ function createTransport(options) {
   return { complete, close, status, validate, clearCooldown, remaining, laneGate: gate };
 }
 
-module.exports = { createTransport, validate, describeWait, containsImages };
+module.exports = { createTransport, validate, describeWait, containsImages, localSessionTitle };
