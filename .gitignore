@@ -8,5 +8,6 @@
 *.log
 *.pid
 *.tmp
+*.bak-*
 .env
 .env.*

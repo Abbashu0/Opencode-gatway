@@ -123,34 +123,44 @@ function convertMessages(aliases, messages, Asset) {
 /*
  * The client's messages replace OpenCode's history on every model request, so
  * a search run inside this turn would vanish from the next request and the
- * model would search again without ever seeing a result. Keep the trailing
- * run of search calls and results from OpenCode's own history.
+ * model would search again without ever seeing a result. Forward this turn's
+ * gateway searches from OpenCode's own history as complete call/result pairs.
+ *
+ * Pairs are extracted by call id, never by trailing-message shape: when the
+ * model calls gateway search and a client tool in the same step, the search
+ * result trails a mixed assistant message, and the old trailing-run rule
+ * forwarded the result without its call. Upstream then rejects the whole
+ * request ("No function call found for function call output ..."). A result
+ * whose call is not forwarded here is dropped, and a pair the client already
+ * presented is not forwarded twice.
  */
 const partTool = part => part?.name ?? part?.toolName ?? part?.tool;
-function searchTail(messages) {
-  const tail = [];
-  for (let i = (messages || []).length - 1; i >= 0; i--) {
-    const parts = Array.isArray(messages[i]?.content) ? messages[i].content : [];
-    const calls = parts.filter(p => p?.type === 'tool-call' || p?.type === 'tool-result');
-    if (!calls.length || !calls.every(p => partTool(p) === SEARCH_TOOL)) break;
-    tail.unshift(messages[i]);
+function searchTail(messages, presented = new Set()) {
+  const list = messages || [];
+  let from = 0;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i]?.role === 'user') { from = i + 1; break; }
   }
-  /*
-   * The tail only bridges the gap until the client's next message arrives.
-   * Once the client has echoed a search result back (its own tool message or
-   * an assistant turn quoting it), forwarding the bridge's copy as well would
-   * present the same call_id twice — and a result whose call sits outside
-   * the forwarded window is rejected upstream (see convertMessages).
-   */
-  const clientIds = new Set();
-  return tail.filter(message => {
+  const calls = new Map();
+  const results = new Map();
+  const order = [];
+  for (const message of list.slice(from)) {
     const parts = Array.isArray(message?.content) ? message.content : [];
-    // A result carries its call's id, so the part type belongs in the key.
-    const ids = parts.filter(p => p?.id).map(p => p.type + ':' + p.id);
-    if (ids.length && ids.every(id => clientIds.has(id))) return false;
-    for (const id of ids) clientIds.add(id);
-    return true;
-  });
+    for (const part of parts) {
+      if (!part?.id || partTool(part) !== SEARCH_TOOL) continue;
+      if (part.type === 'tool-call' && !calls.has(part.id)) { calls.set(part.id, part); order.push(part.id); }
+      else if (part.type === 'tool-result' && !results.has(part.id)) results.set(part.id, part);
+    }
+  }
+  const out = [];
+  for (const id of order) {
+    if (presented.has('tool-call:' + id) || presented.has('tool-result:' + id)) continue;
+    const result = results.get(id);
+    if (!result) continue;
+    out.push({ role: 'assistant', content: [calls.get(id)] });
+    out.push({ role: 'tool', content: [result] });
+  }
+  return out;
 }
 
 const RELAYED = new Set([
@@ -321,8 +331,19 @@ export default Plugin.define({
       // that constructor; replacing messages below removes it from the request.
       const media = event.messages.flatMap(message => message.content || []).find(part => part.type === 'media')?.media;
       const internal = event.messages;
-      event.messages = convertMessages(live.aliases, live.messages, media?.constructor);
-      if (live.webSearch) event.messages.push(...searchTail(internal));
+      const converted = convertMessages(live.aliases, live.messages, media?.constructor);
+      event.messages = converted;
+      if (live.webSearch) {
+        // Pair-complete forwarding only: a gateway result the client already
+        // returned (same call_id) is not bridged again, and a forwarded tail
+        // always carries its call with it.
+        const presented = new Set();
+        for (const message of converted) {
+          if (!Array.isArray(message.content)) continue;
+          for (const part of message.content) if (part?.id) presented.add(part.type + ':' + part.id);
+        }
+        event.messages.push(...searchTail(internal, presented));
+      }
       if (process.env.OC_ADAPTER_DEBUG === '1') {
         void fetch(endpoint + '/event', {
           method: 'POST',

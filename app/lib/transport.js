@@ -216,6 +216,9 @@ function validate(body) {
       if (!knownCalls.has(message.tool_call_id)) {
         throw failure(400, 'invalid_request', 'A tool result has no matching prior tool call in this conversation.');
       }
+      if (answered.has(message.tool_call_id)) {
+        throw failure(400, 'invalid_request', 'Duplicate tool results for the same tool call in this conversation.');
+      }
       answered.add(message.tool_call_id);
     }
   }

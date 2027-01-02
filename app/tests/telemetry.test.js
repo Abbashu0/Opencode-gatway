@@ -122,6 +122,46 @@ test('reset clears TPS and TTFT samples together', () => {
   assert.match(state.events.at(-1).text, /TPS and TTFT measurements reset/);
 });
 
+test('a null reasoning counter (old writer) loads as 0 instead of discarding the day', () => {
+  const file = tempFile();
+  const key = new Date().toISOString().slice(0, 10);
+  const doc = {
+    day: key,
+    requests: 3, completed: 2, failed: 1, promptTokens: 3000, completionTokens: 150, totalTokens: 3150,
+    reasoningTokens: null, promptReported: 2, completionReported: 2, totalReported: 2, reasoningReported: 2,
+    reported: 2, partial: 0, unreported: 1,
+    perModel: {
+      'deepseek-v4.1-flash-free': {
+        requests: 3, completed: 2, failed: 1, promptTokens: 3000, completionTokens: 150, totalTokens: 3150,
+        promptReported: 2, completionReported: 2, totalReported: 2, unreported: 1,
+        reasoningTokens: null, reasoningReported: 2, reported: 2, partial: 0,
+      },
+    },
+    archive: {}, speedSamples: {}, ttfsSamples: {}, recentEvents: [],
+  };
+  fs.writeFileSync(file, JSON.stringify(doc));
+  const telemetry = new Telemetry(file);
+  const state = telemetry.snapshot();
+  assert.equal(state.persistenceError, null, 'null reasoning must not block persistence');
+  assert.equal(state.requests, 3);
+  assert.equal(state.totalTokens, 3150);
+  assert.equal(state.reasoningTokens, 0);
+  assert.equal(state.perModel['deepseek-v4.1-flash-free'].reasoningTokens, 0);
+});
+
+test('a reasoning turn on a model with a null baseline never writes null back', () => {
+  const telemetry = new Telemetry(null);
+  /* Simulate the poisoned baseline directly (as loaded from an old file). */
+  const item0 = telemetry.begin('r-seed', 'deepseek-v4.1-flash-free', true);
+  telemetry.finish(item0, true, 200, { prompt: 1, completion: 1, total: 2, reasoning: 0, cached: 0 }, null, 40, { ttftMs: 100, finish: 'stop' });
+  telemetry.perModel.get('deepseek-v4.1-flash-free').reasoningTokens = null;
+  const item = telemetry.begin('r-null', 'deepseek-v4.1-flash-free', true);
+  telemetry.finish(item, true, 200, { prompt: 10, completion: 5, total: 15, reasoning: 7, cached: 0 }, null, 40, { ttftMs: 100, finish: 'stop' });
+  const state = telemetry.snapshot();
+  assert.equal(state.perModel['deepseek-v4.1-flash-free'].reasoningTokens, 7);
+  assert.equal(state.reasoningTokens, 7);
+});
+
 test('normalizeUsage keeps the cached count from an OpenAI-shaped payload', () => {
   assert.equal(normalizeUsage({ input_tokens: 10, output_tokens: 4 }).cached, null);
   assert.equal(normalizeUsage({ prompt_tokens: 10, completion_tokens: 4, prompt_tokens_details: { cached_tokens: 8 } }).cached, 8);

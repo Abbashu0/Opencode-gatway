@@ -151,6 +151,8 @@ function cleanModel(m) {
     row[k] = m[k];
   }
   for (const k of optionalModelCounters) {
+    /* Same leniency as the bucket counters: null (unknown) loads as 0. */
+    if (m[k] === null) { row[k] = 0; continue; }
     if (m[k] !== undefined && count(m[k]) === null) throw Error('invalid model counter');
     row[k] = m[k] ?? 0;
   }
@@ -168,6 +170,9 @@ function cleanBucket(bucket) {
   const clean = { perModel: Object.create(null) };
   for (const k of counters) {
     if (cacheCounters.includes(k) || costCounters.includes(k)) { clean[k] = cacheCounter(bucket[k]); continue; }
+    /* A counter a writer once stored as null (unknown reasoning) loads as 0
+     * instead of discarding the whole day; other invalid values still throw. */
+    if (bucket[k] === null) { clean[k] = 0; continue; }
     if (count(bucket[k]) === null) throw Error('invalid usage counter');
     clean[k] = bucket[k];
   }
@@ -341,7 +346,13 @@ class Telemetry {
       }
       if (usage.completion !== null) { this.completionTokens += usage.completion; this.completionReported++; m.completionTokens += usage.completion; m.completionReported++; }
       if (usage.total !== null) { this.totalTokens += usage.total; this.totalReported++; m.totalTokens += usage.total; m.totalReported++; }
-      if (usage.reasoning !== null) { this.reasoningTokens += usage.reasoning; this.reasoningReported++; m.reasoningTokens += usage.reasoning; m.reasoningReported++; }
+      if (usage.reasoning !== null) {
+        this.reasoningTokens += usage.reasoning; this.reasoningReported++;
+        /* Defensive: a model row loaded from an older file may carry no/invalid reasoning
+         * baseline; never let it become null/NaN in the saved file. */
+        m.reasoningTokens = (Number.isSafeInteger(m.reasoningTokens) && m.reasoningTokens >= 0 ? m.reasoningTokens : 0) + usage.reasoning;
+        m.reasoningReported = (Number.isSafeInteger(m.reasoningReported) && m.reasoningReported >= 0 ? m.reasoningReported : 0) + 1;
+      }
     } else {
       this.unreported++; m.unreported++;
     }
